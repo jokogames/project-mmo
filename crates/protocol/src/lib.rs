@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -40,7 +40,8 @@ pub type Quat = [f32; 4];
 pub enum ClientMessage {
     /// The first message of every connection.
     Hello { protocol: u32, name: String },
-    /// Where the player stands aboard the station, about once a second while they move.
+    /// Where the player stands aboard the station, ten times a second while they move (it is how
+    /// the others see them walk).
     Moved { place: Place },
     /// A quest of the journal done, by its id.
     QuestDone { quest: String },
@@ -74,6 +75,18 @@ pub enum ServerMessage {
     Rejected { reason: String },
     /// Someone else changed a voxel of the station.
     Edited { edit: VoxelEdit },
+    /// Someone else is aboard: told for everyone already there just after the welcome, then for
+    /// each who arrives. `presence` stands for this connection of theirs (one person may be
+    /// connected twice); `place` is none on a first arrival (the station's arrival point).
+    Joined {
+        presence: u64,
+        name: String,
+        place: Option<Place>,
+    },
+    /// Someone else moved.
+    Walked { presence: u64, place: Place },
+    /// Someone else left.
+    Left { presence: u64 },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -287,5 +300,15 @@ mod tests {
         let line = encode(&message);
         assert!(line.ends_with('\n'));
         assert_eq!(decode::<ClientMessage>(&line).unwrap(), message);
+    }
+
+    #[test]
+    fn presence_round_trip() {
+        let message = ServerMessage::Joined {
+            presence: 3,
+            name: "Vega".into(),
+            place: None,
+        };
+        assert_eq!(decode::<ServerMessage>(&encode(&message)).unwrap(), message);
     }
 }

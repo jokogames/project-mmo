@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::{ClientMessage, Place};
 
-use crate::avatar::{Gait, Limb, spawn_avatar};
+use crate::avatar::{Gait, Stride, spawn_avatar};
 use crate::net::Connection;
 use crate::sky::MainCamera;
 use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Insides, Station};
@@ -31,7 +31,8 @@ const JUMP: f32 = 4.2;
 const GRAVITY: f32 = 9.81;
 const EYE: f32 = 1.6;
 const LOOK_SENSITIVITY: f32 = 0.0025;
-const REPORT_EVERY: f32 = 1.0;
+/// How often where the player stands is sent while they move: it is how the others see them walk.
+const REPORT_EVERY: f32 = 0.1;
 
 pub struct PlayerPlugin;
 
@@ -49,6 +50,7 @@ impl Plugin for PlayerPlugin {
                 look,
                 walk.run_if(not(crate::compas::building)),
                 animate,
+                crate::avatar::animate,
                 report,
             )
                 .chain()
@@ -129,10 +131,12 @@ fn spawn_player(
         .with_children(|body| {
             body.spawn((
                 Model,
+                Gait::Idle,
+                Stride::default(),
                 Transform::from_rotation(Quat::from_rotation_y(place.heading)),
                 Visibility::default(),
             ))
-            .with_children(|model| spawn_avatar(model, &mut meshes, &mut materials));
+            .with_children(|model| spawn_avatar(model, &mut meshes, &mut materials, true));
         })
         .id();
     commands.entity(station).add_child(player);
@@ -363,17 +367,11 @@ fn gait_of(player: &Player) -> Gait {
     }
 }
 
-/// The body's limbs, swung by how it moves.
-fn animate(
-    time: Res<Time>,
-    players: Query<&Player>,
-    mut limbs: Query<(&Limb, &crate::avatar::Rest, &mut Transform)>,
-    mut phase: Local<f32>,
-) {
-    let Ok(player) = players.single() else {
-        return;
-    };
-    crate::avatar::pose(&time, gait_of(player), &mut phase, &mut limbs);
+/// The body's gait, from how it moves (its limbs are swung by [`crate::avatar::animate`]).
+fn animate(players: Query<&Player>, mut models: Query<&mut Gait, With<Model>>) {
+    if let (Ok(player), Ok(mut gait)) = (players.single(), models.single_mut()) {
+        *gait = gait_of(player);
+    }
 }
 
 /// The view, behind and above the player, turned by the mouse; in the station's frame, then placed
@@ -441,8 +439,8 @@ fn report(
         heading: player.heading,
     };
     let last = timer.1;
-    if Vec3::from_array(last.position).distance(transform.translation) > 0.1
-        || (last.heading - place.heading).abs() > 0.1
+    if Vec3::from_array(last.position).distance(transform.translation) > 0.02
+        || (last.heading - place.heading).abs() > 0.02
     {
         connection.send(ClientMessage::Moved { place });
         timer.1 = place;

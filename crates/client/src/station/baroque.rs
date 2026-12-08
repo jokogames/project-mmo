@@ -367,11 +367,12 @@ pub fn chandelier(grid: &mut Grid, p: &Paints, at: Vec2, top: f32) {
                 // Candles all round, and the arms reaching out to them.
                 let a = d.z.atan2(d.x);
                 let k = (a / TAU * 16.0).rem_euclid(1.0);
-                if (r - ring).abs() < 0.13 && (k < 0.1 || k > 0.9) && d.y > y && d.y < y + 0.5 {
+                if (r - ring).abs() < 0.13 && !(0.1..=0.9).contains(&k) && d.y > y && d.y < y + 0.5
+                {
                     return Some(if d.y > y + 0.25 { p.candle } else { p.linen });
                 }
                 let spoke = (a / TAU * 4.0).rem_euclid(1.0);
-                if r < ring && (spoke < 0.03 || spoke > 0.97) && (d.y - y).abs() < 0.13 {
+                if r < ring && !(0.03..=0.97).contains(&spoke) && (d.y - y).abs() < 0.13 {
                     return Some(p.gold);
                 }
             }

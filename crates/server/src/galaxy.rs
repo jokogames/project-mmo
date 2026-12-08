@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::sol::sol;
-use mmo_protocol::{GalaxyInfo, Place, VoxelEdit, Welcome};
+use mmo_protocol::{GalaxyInfo, Place, ServerMessage, VoxelEdit, Welcome};
 use serde::{Deserialize, Serialize};
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
@@ -56,6 +56,9 @@ pub struct Galaxy {
     players: BTreeMap<String, PlayerRecord>,
     /// The station's changed voxels: what each is now, by where it is.
     station_edits: BTreeMap<[i32; 3], u8>,
+    /// Who is aboard now, by connection: their name and where they stand.
+    present: BTreeMap<u64, (String, Option<Place>)>,
+    next_presence: u64,
     dirty: bool,
 }
 
@@ -84,6 +87,8 @@ impl Galaxy {
                             .into_iter()
                             .map(|e| (e.at, e.voxel))
                             .collect(),
+                        present: BTreeMap::new(),
+                        next_presence: 1,
                         dirty: false,
                     });
                 }
@@ -104,6 +109,8 @@ impl Galaxy {
             epoch: now(),
             players: BTreeMap::new(),
             station_edits: BTreeMap::new(),
+            present: BTreeMap::new(),
+            next_presence: 1,
             dirty: true,
         })
     }
@@ -142,6 +149,30 @@ impl Galaxy {
         }
     }
 
+    /// A connection comes aboard as `name` (after [`Self::arrive`]): the number that stands for it
+    /// while it lasts, and everyone else already there, as the messages that tell of them.
+    pub fn come_aboard(&mut self, name: &str) -> (u64, Vec<ServerMessage>) {
+        let presence = self.next_presence;
+        self.next_presence += 1;
+        let others = self
+            .present
+            .iter()
+            .map(|(&presence, (name, place))| ServerMessage::Joined {
+                presence,
+                name: name.clone(),
+                place: *place,
+            })
+            .collect();
+        let place = self.players.get(name).and_then(|r| r.place);
+        self.present.insert(presence, (name.to_string(), place));
+        (presence, others)
+    }
+
+    /// A connection is gone.
+    pub fn leave(&mut self, presence: u64) {
+        self.present.remove(&presence);
+    }
+
     fn edits(&self) -> Vec<VoxelEdit> {
         self.station_edits
             .iter()
@@ -162,8 +193,9 @@ impl Galaxy {
         true
     }
 
-    /// Where a player stands now. Nonsense (not a number, or far off the station) is ignored.
-    pub fn moved(&mut self, name: &str, place: Place) {
+    /// Where a player stands now, on the connection `presence`. Nonsense (not a number, or far off
+    /// the station) is ignored. Whether it was taken.
+    pub fn moved(&mut self, presence: u64, name: &str, place: Place) -> bool {
         let sane = place
             .position
             .iter()
@@ -172,7 +204,12 @@ impl Galaxy {
         if let (Some(record), true) = (self.players.get_mut(name), sane) {
             record.place = Some(place);
             self.dirty = true;
+            if let Some(here) = self.present.get_mut(&presence) {
+                here.1 = Some(place);
+            }
+            return true;
         }
+        false
     }
 
     pub fn quest_done(&mut self, name: &str, quest: &str) {
@@ -230,14 +267,15 @@ mod tests {
             position: [3.0, 0.0, -40.0],
             heading: 1.5,
         };
-        galaxy.moved("Alpha", place);
-        galaxy.moved(
+        assert!(galaxy.moved(0, "Alpha", place));
+        assert!(!galaxy.moved(
+            0,
             "Alpha",
             Place {
                 position: [f32::NAN, 0.0, 0.0],
                 heading: 0.0,
             },
-        );
+        ));
         galaxy.quest_done("Alpha", "reach-ship");
         galaxy.quest_done("Alpha", "reach-ship");
         galaxy.save().unwrap();
@@ -248,6 +286,38 @@ mod tests {
         assert_eq!(a2.place, Some(place));
         assert_eq!(a2.quests_done, vec!["reach-ship".to_string()]);
         assert!(a2.universe_time >= 0.0);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn everyone_aboard_is_known_to_who_comes() {
+        let dir = temp("presence-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 9).unwrap();
+        galaxy.arrive("Alpha");
+        let (a, others) = galaxy.come_aboard("Alpha");
+        assert!(others.is_empty());
+        let place = Place {
+            position: [1.0, 0.0, -2.0],
+            heading: 0.5,
+        };
+        assert!(galaxy.moved(a, "Alpha", place));
+        galaxy.arrive("Beta");
+        let (b, others) = galaxy.come_aboard("Beta");
+        assert_ne!(a, b);
+        assert_eq!(
+            others,
+            vec![ServerMessage::Joined {
+                presence: a,
+                name: "Alpha".into(),
+                place: Some(place),
+            }]
+        );
+        galaxy.leave(a);
+        galaxy.arrive("Gamma");
+        let (_, others) = galaxy.come_aboard("Gamma");
+        assert!(
+            matches!(&others[..], [ServerMessage::Joined { presence, place: None, .. }] if *presence == b)
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

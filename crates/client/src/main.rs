@@ -10,6 +10,7 @@ mod hud;
 mod journal;
 mod menu;
 mod net;
+mod others;
 mod player;
 mod sky;
 mod space;
@@ -171,6 +172,7 @@ fn main() {
             atmosphere::AtmospherePlugin,
             voxel::VoxelPlugin,
             compas::CompasPlugin,
+            others::OthersPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

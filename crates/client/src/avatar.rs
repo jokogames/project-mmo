@@ -34,8 +34,9 @@ pub enum Limb {
     RightLeg,
 }
 
-/// How the body moves now.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// How the body moves now: on the body's root, set by whatever moves it (the player's walk,
+/// or what the server says of someone else), and read by [`animate`].
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Gait {
     Idle,
     /// Walking or running, this many metres a second.
@@ -281,12 +282,25 @@ fn arm(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
     ]
 }
 
-/// The body, spawned under `parent`, its joints tagged with their [`Limb`].
+/// A joint of a body, and the body's root (the entity `spawn_avatar` was given), which holds its
+/// [`Gait`] and [`Stride`].
+#[derive(Component)]
+pub struct Part(Entity);
+
+/// Where a body is in its stride.
+#[derive(Component, Default)]
+pub struct Stride(f32);
+
+/// The body, spawned under `parent` (which should carry a [`Gait`] and a [`Stride`]), its joints
+/// tagged with their [`Limb`]. `own`: the player's own body, whose Compas flies out in build mode
+/// (another's stays in its holder).
 pub fn spawn_avatar(
     parent: &mut ChildSpawnerCommands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    own: bool,
 ) {
+    let root = parent.target_entity();
     let look = Look::new(materials);
     let parts = [
         (Limb::LeftLeg, leg(meshes, &look), Vec3::new(-0.1, HIP, 0.0)),
@@ -305,6 +319,7 @@ pub fn spawn_avatar(
         parent
             .spawn((
                 limb,
+                Part(root),
                 Rest(joint),
                 Transform::from_translation(joint),
                 Visibility::default(),
@@ -317,12 +332,14 @@ pub fn spawn_avatar(
                     && let Some(module) = module.take()
                 {
                     // Its eye looks back, out of the holder.
-                    p.spawn((
-                        DockedCompas,
+                    let mut holder = p.spawn((
                         Transform::from_translation(COMPAS_DOCK),
                         Visibility::default(),
-                    ))
-                    .with_children(|c| {
+                    ));
+                    if own {
+                        holder.insert(DockedCompas);
+                    }
+                    holder.with_children(|c| {
                         for (mesh, material, transform) in module {
                             c.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform));
                         }
@@ -336,35 +353,71 @@ pub fn spawn_avatar(
 #[derive(Component)]
 pub struct Rest(Vec3);
 
-/// The limbs swung by the gait: a stride's phase runs with the distance covered.
-pub fn pose(
-    time: &Time,
-    gait: Gait,
-    phase: &mut f32,
-    limbs: &mut Query<(&Limb, &Rest, &mut Transform)>,
+/// Every body's limbs, swung by its gait: a stride's phase runs with the distance covered.
+pub fn animate(
+    time: Res<Time>,
+    mut bodies: Query<(Entity, &Gait, &mut Stride)>,
+    mut limbs: Query<(&Part, &Limb, &Rest, &mut Transform)>,
 ) {
-    let t = time.elapsed_secs();
-    let dt = time.delta_secs();
-    let (swing, lean, bob) = match gait {
-        Gait::Moving(speed) => {
-            // A stride of about 1.4 m walking, longer running.
-            *phase += dt * speed / (0.7 + speed * 0.06) * std::f32::consts::PI;
-            let amp = (0.35 + speed * 0.07).min(0.95);
-            let s = phase.sin() * amp;
-            let run = ((speed - 3.0) / 5.0).clamp(0.0, 1.0);
-            (
-                s,
-                0.25 * run,
-                (phase.sin() * 2.0).abs() * 0.03 * (0.5 + run),
-            )
+    let poses: std::collections::HashMap<Entity, Pose> = bodies
+        .iter_mut()
+        .map(|(entity, gait, mut stride)| (entity, Pose::of(&time, *gait, &mut stride.0)))
+        .collect();
+    for (part, limb, rest, mut transform) in &mut limbs {
+        if let Some(pose) = poses.get(&part.0) {
+            pose.place(*limb, rest, &mut transform);
         }
-        _ => {
-            *phase = 0.0;
-            (0.0, 0.0, (t * 1.6).sin() * 0.006)
+    }
+}
+
+/// How a body is held this frame.
+struct Pose {
+    t: f32,
+    swing: f32,
+    lean: f32,
+    bob: f32,
+    jumping: bool,
+}
+
+impl Pose {
+    fn of(time: &Time, gait: Gait, phase: &mut f32) -> Self {
+        let t = time.elapsed_secs();
+        let dt = time.delta_secs();
+        let (swing, lean, bob) = match gait {
+            Gait::Moving(speed) => {
+                // A stride of about 1.4 m walking, longer running.
+                *phase += dt * speed / (0.7 + speed * 0.06) * std::f32::consts::PI;
+                let amp = (0.35 + speed * 0.07).min(0.95);
+                let s = phase.sin() * amp;
+                let run = ((speed - 3.0) / 5.0).clamp(0.0, 1.0);
+                (
+                    s,
+                    0.25 * run,
+                    (phase.sin() * 2.0).abs() * 0.03 * (0.5 + run),
+                )
+            }
+            _ => {
+                *phase = 0.0;
+                (0.0, 0.0, (t * 1.6).sin() * 0.006)
+            }
+        };
+        Self {
+            t,
+            swing,
+            lean,
+            bob,
+            jumping: gait == Gait::Jumping,
         }
-    };
-    let jumping = gait == Gait::Jumping;
-    for (limb, rest, mut transform) in limbs.iter_mut() {
+    }
+
+    fn place(&self, limb: Limb, rest: &Rest, transform: &mut Transform) {
+        let Self {
+            t,
+            swing,
+            lean,
+            bob,
+            jumping,
+        } = *self;
         let angle = match (limb, jumping) {
             (Limb::LeftLeg, false) => swing,
             (Limb::RightLeg, false) => -swing,

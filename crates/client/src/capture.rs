@@ -186,14 +186,13 @@ fn scenario(
                 wanted.step = 3;
             }
         }
-        (Some("board"), 2) => {
-            // A moment for the message, then the picture.
+        // A moment for the message, then the picture.
+        (Some("board"), 2)
             if journal
                 .done_at
-                .is_some_and(|(at, _)| time.elapsed_secs_f64() - at > 1.0)
-            {
-                wanted.step = 3;
-            }
+                .is_some_and(|(at, _)| time.elapsed_secs_f64() - at > 1.0) =>
+        {
+            wanted.step = 3;
         }
         _ => {}
     }

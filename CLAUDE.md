@@ -120,5 +120,10 @@ rendering (no MSAA, dimmer bloom and glow, matter materials, cheaper shadows, so
 outside) for 60 frames a second on a GTX 1050 Ti, and the station's parts linked by skyways,
 bridges from the hull and a causeway to the palace. F3 shows the frame rate.
 
-Next: other players seen aboard; ships built in build mode and flown; the project's name
-(probably "Big Rip").
+After v0.6.0: the others aboard. The server tells each player who else is connected and where
+they stand, then who comes, where each walks and who goes (protocol 7: `Joined`, `Walked`,
+`Left`, by connection); the game sends where the player stands ten times a second while they
+move, and draws everyone else with the same figure, gliding between the places it is told and
+swinging its limbs as it walks or runs, their name over their head within 40 m (`others.rs`).
+
+Next: ships built in build mode and flown; the project's name (probably "Big Rip").
