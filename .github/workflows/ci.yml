@@ -2,11 +2,11 @@ name: CI
 
 # Runs only on a version tag (v*): checks the workspace, then builds the galaxy server (Linux,
 # musl) and the browser game (wasm) and puts them online with deploy/deploy.sh, on the machine
-# named by the DEPLOY_SERVER variable (root@primo-ideas.xyz when unset). The first deployment also
-# sets the machine up (deploy/setup.sh, idempotent).
+# named by the DEPLOY_USER and DEPLOY_HOST secrets. The first deployment also sets the machine up
+# (deploy/setup.sh, idempotent).
 #
-# Secret: DEPLOY_SSH_KEY, a private SSH key whose public half is in the machine's
-# /root/.ssh/authorized_keys.
+# Secrets: DEPLOY_HOST, DEPLOY_USER, and DEPLOY_SSH_KEY, a private SSH key whose public half is in
+# that user's ~/.ssh/authorized_keys on the machine.
 
 on:
   push:
@@ -72,19 +72,23 @@ jobs:
       cancel-in-progress: false
     env:
       BINARYEN_VERSION: "129"
-      DEPLOY_SERVER: ${{ vars.DEPLOY_SERVER || 'root@primo-ideas.xyz' }}
+      DEPLOY_SERVER: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Check the secret
+      - name: Check the secrets
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::error::The DEPLOY_SSH_KEY secret is missing (Settings, Secrets and variables, Actions)."
-            exit 1
-          fi
+          for name in KEY HOST USER; do
+            if [ -z "$(printenv "$name")" ]; then
+              echo "::error::The DEPLOY_$name secret is missing (Settings, Secrets and variables, Actions)."
+              exit 1
+            fi
+          done
 
       - name: Rust targets
         run: rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown

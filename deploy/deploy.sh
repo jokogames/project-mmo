@@ -3,8 +3,8 @@
 # the game for the browser (wasm), then the upload and the install, on the model of star-racer's.
 # The machine must have been set up once with deploy/setup.sh (docs/deploy.md).
 #
-#   ./deploy/deploy.sh --server root@primo-ideas.xyz               build, upload, install, check
-#   ./deploy/deploy.sh --server root@primo-ideas.xyz --skip-build  upload what was built last time
+#   ./deploy/deploy.sh --server <user>@<host>               build, upload, install, check
+#   ./deploy/deploy.sh --server <user>@<host> --skip-build  upload what was built last time
 #   ./deploy/deploy.sh --build-only                                build and pack, upload nothing
 #   --setup                                                        run deploy/setup.sh there first
 #                                                                  (idempotent; what GitHub does)

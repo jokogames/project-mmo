@@ -1,6 +1,5 @@
 #!/bin/sh
-# Sets a machine up for Project MMO, once, as root, beside whatever else it serves (on goya.support:
-# star-racer and the site itself). Idempotent: run it again and it changes nothing that is
+# Sets a machine up for Project MMO, once, as root, beside whatever else it serves. Idempotent: run it again and it changes nothing that is
 # already right. `--dry-run` says what it would do and does nothing.
 #
 # It makes, if missing:
@@ -8,8 +7,8 @@
 #   the web directory                               /var/www/html/project-mmo
 #   the systemd unit, on the loopback, port 8082    /etc/systemd/system/project-mmo.service
 #   the Apache configuration                        /etc/apache2/project-mmo.conf
-#   one Include line in the TLS virtual host, right after star-racer's (or before the site's own
-#   proxy), so the site's `ProxyPass /` does not take /project-mmo
+#   one Include line in the TLS virtual host, before any `ProxyPass /` of the site's own, which
+#   would otherwise take /project-mmo
 #
 # The virtual host is backed up beside itself first, Apache's configuration is tested before it is
 # reloaded, and put back as it was if the test fails: a broken configuration there would take
@@ -25,8 +24,8 @@ UNIT=/etc/systemd/system/$NAME.service
 CONF=/etc/apache2/$NAME.conf
 DRY=false
 [ "${1:-}" = "--dry-run" ] && DRY=true
-# The TLS virtual host: VHOST=... when given, else goya.support's, else the one enabled site that
-# listens on 443 (as certbot leaves it: <domain>-le-ssl.conf).
+# The TLS virtual host: VHOST=... when given, else certbot's default one, else the one enabled site
+# that listens on 443 (as certbot leaves it: <domain>-le-ssl.conf).
 if [ -z "${VHOST:-}" ]; then
     VHOST=/etc/apache2/sites-available/000-default-le-ssl.conf
     if [ ! -f "$VHOST" ]; then
@@ -106,7 +105,7 @@ if [ ! -f "$CONF" ] || [ "$(cat "$CONF")" != "$(printf '%s' "$conf_text")" ]; th
 fi
 
 # The WebSocket is carried by mod_proxy and mod_proxy_http (upgrade=websocket): a site serving
-# only files may have them off, and then Apache refuses `ProxyPass` (primo-ideas.xyz, 2026-12-02).
+# only files may have them off, and then Apache refuses `ProxyPass`.
 modules_added=false
 for module in proxy proxy_http; do
     if [ ! -e "/etc/apache2/mods-enabled/$module.load" ]; then
@@ -119,23 +118,13 @@ done
 include="Include $CONF"
 if ! grep -qF "$include" "$VHOST"; then
     say "adding the Include to $VHOST"
-    # After star-racer's line when there is one, else before the site's proxy, else before the end
-    # of the virtual host.
-    if grep -q "Include /etc/apache2/star-racer.conf" "$VHOST"; then
-        anchor="Include /etc/apache2/star-racer.conf"; where=after
-    elif grep -q "goya-support-proxy.conf" "$VHOST"; then
-        anchor="goya-support-proxy.conf"; where=before
-    else
-        anchor="</VirtualHost>"; where=before
-    fi
-    if $DRY; then echo "    would add '$include' $where the line with '$anchor'"; else
+    # Before the site's own `ProxyPass /` when there is one, else before the end of the host.
+    anchor='^[[:space:]]*ProxyPass[[:space:]]\+/[[:space:]]'
+    grep -q "$anchor" "$VHOST" || anchor='</VirtualHost>'
+    if $DRY; then echo "    would add '$include' before the line matching '$anchor'"; else
         backup="$VHOST.before-$NAME.$(date +%Y%m%d-%H%M%S)"
         cp -p "$VHOST" "$backup"
-        if [ "$where" = after ]; then
-            sed -i "\|$anchor|a $include" "$VHOST"
-        else
-            sed -i "\|$anchor|i $include" "$VHOST"
-        fi
+        sed -i "\|$anchor|i $include" "$VHOST"
         if test_output=$(apache2ctl configtest 2>&1); then
             systemctl reload apache2
             modules_added=false

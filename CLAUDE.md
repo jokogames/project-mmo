@@ -42,9 +42,11 @@ The project will be renamed (probably "Big Rip").
   to move from one server to another.
 - 2026-11-25: The game must be playable with `./scripts/run-release.ps1`, or
   `./scripts/run-release.sh` on Linux (it builds, starts a local server and opens the game).
-- 2026-12-03: Online at https://primo-ideas.xyz/project-mmo/ (the browser build, its server on the
-  same machine behind Apache), deployed by GitHub Actions. The goya.support plan of 2026-12-02 was
-  dropped.
+- 2026-12-03: Online in the browser, its server on the same machine behind Apache, deployed by
+  GitHub Actions.
+- 2026-12-08: The publisher is Joko Games: the repository is `jokogames/project-mmo` on GitHub and
+  the game is at https://jokogames.com/project-mmo/ (it was at primo-ideas.xyz before). The deploy
+  target comes only from the `DEPLOY_HOST`, `DEPLOY_USER` and `DEPLOY_SSH_KEY` secrets.
 - 2026-12-08: CI and deployment run only on a version tag (`v*`, matching the version in
   `Cargo.toml`), as in the user's other repositories: `.github/workflows/ci.yml`, a Build job
   (format, clippy, tests) then a Deploy job. A push to `main` deploys nothing; Claude pushes the
