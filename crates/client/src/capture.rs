@@ -6,6 +6,7 @@
 //! - `port`: the player at the spaceport's entrance, looking at their ship.
 //! - `sky`: the view tilted up, at the night sky over the deck.
 //! - `journal`: the journal open.
+//! - `build`: build mode, the Compas over the promenade, a small column of gold set before it.
 //! - `board`: the player walks (runs) the guided way from the arrival point to the ship; how long
 //!   it took and whether the quest was done are printed. The picture is taken at the ship.
 
@@ -42,7 +43,7 @@ fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
         Some("board") => 30.0,
         Some("arrival") => 1.6,
-        _ => 9.0,
+        _ => 14.0,
     }
 }
 
@@ -52,8 +53,13 @@ fn capture(
     scenario: Res<CaptureScenario>,
     time: Res<Time>,
     session: Res<Session>,
+    mut frames: Local<std::collections::VecDeque<f64>>,
 ) {
     let elapsed = time.elapsed_secs_f64() - session.started;
+    frames.push_back(elapsed);
+    while frames.front().is_some_and(|t| elapsed - t > 2.0) {
+        frames.pop_front();
+    }
     let done = scenario.name.as_deref() == Some("board") && scenario.step >= 3;
     if elapsed < after(&scenario) && !done {
         return;
@@ -61,6 +67,11 @@ fn capture(
     let Some(path) = wanted.0.take() else {
         return;
     };
+    println!(
+        "capture: {:.0} frames a second over the last two, the last {:.0} ms",
+        frames.len() as f64 / 2.0,
+        time.delta_secs() * 1000.0
+    );
     commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(path))
@@ -81,6 +92,8 @@ fn scenario(
     autopilot: Option<ResMut<Autopilot>>,
     journal: Option<ResMut<Journal>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    compas: Option<ResMut<crate::compas::Compas>>,
+    mut insides: Query<&mut crate::voxel::VoxelBody, With<crate::station::Insides>>,
     mut route: Local<Vec<Vec3>>,
     mut started: Local<f64>,
 ) {
@@ -117,6 +130,23 @@ fn scenario(
                 rig.yaw = v[2];
                 rig.pitch = v[3];
                 rig.distance = v[4];
+            }
+            wanted.step = 1;
+        }
+        (Some("build"), 0) if elapsed > 1.0 => {
+            if let (Some(mut compas), Ok(mut body)) = (compas, insides.single_mut()) {
+                transform.translation = Vec3::new(6.0, 0.0, -36.0);
+                compas.fly_out(Vec3::new(4.5, 2.2, -42.0));
+                rig.yaw = 0.0;
+                rig.pitch = -0.3;
+                // A column of gold, voxel by voxel, as a player would set it.
+                for y in 0..10 {
+                    for x in 16..19 {
+                        for z in -186..-183 {
+                            body.set(IVec3::new(x, y, z), 7);
+                        }
+                    }
+                }
             }
             wanted.step = 1;
         }

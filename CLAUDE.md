@@ -47,6 +47,22 @@ The project will be renamed (probably "Big Rip").
   only a phone, no other machine (docs/deploy.md). The goya.support plan of 2026-12-02 was dropped.
 - 2026-12-04: The game is not offered on phones and tablets: the page says so and loads nothing
   more. (Touch controls were tried on 2026-12-03 and taken out; see git history.)
+- 2026-12-08: Gigantism: the station is seen from its deck as kilometres of baroque architecture
+  (towers, a palace, habitat rings, sister stations), through every window and the spaceport's
+  mouth. The ships were taken off the pads: they will come back differently.
+- 2026-12-08: The world's four kinds of things, in the vein of StarMade's: characters, stations,
+  ships, celestial bodies.
+  - Characters are the players, the only things not made of voxels: simple, friendly, cheap
+    shapes; everyone sees everyone; deeply customisable later.
+  - Stations and ships are voxels. A station is a ship nobody can move by any means: only the
+    astronomical forces move it. Players edit stations and ships only in build mode; the engine
+    can change any voxel from anywhere else (damage, events). Attacking and destroying them comes
+    later.
+  - Build mode: every character carries a small building module on their back, in a holder; in
+    build mode the module flies out and the player *is* the module, flying round to place and
+    take off voxels, made as easy as possible. Named "le Compas" for now (the user may rename it).
+  - Planets, to come: regular polyhedra (StarMade's are dodecahedra, 12 faces), each face pulling
+    toward itself. The cube-sphere planets of v0.3.0 will be replaced.
 - The user writes in French; the game's texts are in French.
 
 ## Status
@@ -85,4 +101,14 @@ the client builds for wasm (WebGL2), and the game is online at https://primo-ide
 deployed by GitHub Actions on every push to `main`. The menu and the HUD fit narrow windows; on a
 phone or a tablet the page says the game is played on a computer.
 
-Next: the ship's control (the user's next step); the project's name (probably "Big Rip").
+Then voxels: everything aboard is built of voxels (a quarter of a metre), the station restyled
+as a baroque space opera (marbles, gold, velvet, stained glass, chandeliers, statues); the
+character redrawn as a figure of simple smooth shapes (not voxels), the Compas in a holder on
+their back; the ships taken off the pads; the view out made gigantic (two crowns of towers with
+skyways, a palace six kilometres wide under its dome ahead of the spaceport, two habitat rings
+turning at 1 g, solar sails, sister stations tens of kilometres off), and the wall that hid it
+behind the force field gone. Build mode (B): the player becomes the Compas, flies, takes voxels
+off and sets them, undoes; the server keeps every change and passes it on to everyone connected.
+
+Next: other players seen aboard; ships built in build mode and flown; the project's name
+(probably "Big Rip").

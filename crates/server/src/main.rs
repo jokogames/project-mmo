@@ -19,10 +19,11 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use mmo_protocol::{
-    ClientMessage, DEFAULT_PORT, PROTOCOL_VERSION, ServerMessage, decode, encode, is_valid_name,
+    ClientMessage, DEFAULT_PORT, PROTOCOL_VERSION, ServerMessage, VoxelEdit, decode, encode,
+    is_valid_name,
 };
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio_tungstenite::tungstenite::Message;
 
 use galaxy::Galaxy;
@@ -69,6 +70,8 @@ async fn main() -> Result<()> {
         galaxy.player_count()
     );
     let galaxy = Arc::new(Mutex::new(galaxy));
+    // Changes to the station, passed on to everyone connected: who made them, and what.
+    let (edits, _) = broadcast::channel::<(String, VoxelEdit)>(4096);
 
     // Saved every few seconds when something changed, and once more on Ctrl+C.
     let saver = galaxy.clone();
@@ -92,8 +95,9 @@ async fn main() -> Result<()> {
             accepted = listener.accept() => {
                 let (stream, address) = accepted?;
                 let galaxy = galaxy.clone();
+                let edits = edits.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = serve(stream, address, galaxy).await {
+                    if let Err(error) = serve(stream, address, galaxy, edits).await {
                         println!("{address}: {error:#}");
                     }
                 });
@@ -108,7 +112,12 @@ async fn main() -> Result<()> {
 }
 
 /// One player's connection: a WebSocket, whatever path it was asked on (Apache forwards `/ws`).
-async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>>) -> Result<()> {
+async fn serve(
+    stream: TcpStream,
+    address: SocketAddr,
+    galaxy: Arc<Mutex<Galaxy>>,
+    edits: broadcast::Sender<(String, VoxelEdit)>,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     let socket = tokio::time::timeout(
         Duration::from_secs(10),
@@ -151,6 +160,8 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
         other => anyhow::bail!("expected hello, got {other:?}"),
     };
 
+    // Listening for others' changes from before the welcome, so none falls between the two.
+    let mut others = edits.subscribe();
     let welcome = galaxy.lock().await.arrive(&name);
     println!(
         "{address}: {name} comes aboard {}{}",
@@ -167,7 +178,25 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
         )))))
         .await?;
 
-    while let Some(frame) = read.next().await {
+    loop {
+        let frame = tokio::select! {
+            frame = read.next() => frame,
+            edit = others.recv() => {
+                match edit {
+                    Ok((by, edit)) if by != name => {
+                        write
+                            .send(Message::text(encode(&ServerMessage::Edited { edit })))
+                            .await?;
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+                continue;
+            }
+        };
+        let Some(frame) = frame else {
+            break;
+        };
         let text = match frame {
             Ok(Message::Text(text)) => text,
             Ok(Message::Close(_)) | Err(_) => break,
@@ -178,6 +207,11 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
             Ok(ClientMessage::QuestDone { quest }) => {
                 println!("{address}: {name} completed quest {quest}");
                 galaxy.lock().await.quest_done(&name, &quest);
+            }
+            Ok(ClientMessage::Edit { edit }) => {
+                if galaxy.lock().await.edit(edit) {
+                    edits.send((name.clone(), edit)).ok();
+                }
             }
             Ok(ClientMessage::Hello { .. }) => {}
             Err(error) => println!("{address}: unreadable message: {error}"),

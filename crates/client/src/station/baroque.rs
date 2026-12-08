@@ -144,11 +144,9 @@ pub fn urn(grid: &mut Grid, p: &Paints, at: Vec2, radius: f32) {
             match c.y {
                 y if y < 0.25 => (d < r + 0.2).then_some(p.black),
                 y if y < 0.5 => (d < r).then_some(p.gold),
-                y if y < 0.85 => (d < r - 0.1).then_some(if d < r - 0.4 {
-                    p.soil
-                } else {
-                    p.marble
-                }),
+                y if y < 0.85 => {
+                    (d < r - 0.1).then_some(if d < r - 0.4 { p.soil } else { p.marble })
+                }
                 _ => (d < r + 0.05 && d > r - 0.4).then_some(p.gold),
             }
         },
@@ -167,9 +165,9 @@ pub fn urn(grid: &mut Grid, p: &Paints, at: Vec2, radius: f32) {
                 return None;
             }
             let k = hash(grid_key(c), 7);
-            Some(if d > s - 0.3 && k % 37 == 0 {
+            Some(if d > s - 0.3 && k.is_multiple_of(37) {
                 p.candle
-            } else if k % 3 == 0 {
+            } else if k.is_multiple_of(3) {
                 p.leaf2
             } else {
                 p.leaf
@@ -222,7 +220,11 @@ pub fn kiosk(grid: &mut Grid, p: &Paints, min: Vec2, max: Vec2, facing: Vec2) {
         Vec3::new(min.x, 0.0, min.y),
         Vec3::new(max.x, 3.0, max.y),
         |c| {
-            let edge = (c.x - min.x).min(max.x - c.x).min(c.z - min.y).min(max.y - c.z) < 0.25;
+            let edge = (c.x - min.x)
+                .min(max.x - c.x)
+                .min(c.z - min.y)
+                .min(max.y - c.z)
+                < 0.25;
             Some(if c.y < 0.3 {
                 p.black
             } else if edge {

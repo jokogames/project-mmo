@@ -104,28 +104,16 @@ pub const TOWER: ((i32, i32), (i32, i32)) = ((-30, -22), (-63, -55));
 pub const ARRIVAL: Vec3 = Vec3::new(6.0, 0.0, 6.5);
 pub const ARRIVAL_HEADING: f32 = 0.0;
 
-/// A ship parked on a pad: its centre on the deck (its nose toward -z) and its kind.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ShipKind {
-    /// The player's: a long-range explorer.
-    Explorer,
-    /// A heavy cargo hauler.
-    Hauler,
-    /// A small shuttle.
-    Shuttle,
-}
-
-pub const PADS: [(Vec3, ShipKind); 4] = [
-    (Vec3::new(6.0, 0.0, -150.0), ShipKind::Explorer),
-    (Vec3::new(-34.0, 0.0, -150.0), ShipKind::Hauler),
-    (Vec3::new(46.0, 0.0, -150.0), ShipKind::Shuttle),
-    (Vec3::new(46.0, 0.0, -188.0), ShipKind::Hauler),
+/// The pads of the spaceport, their centres on the deck. The ships are to come.
+pub const PADS: [Vec3; 4] = [
+    Vec3::new(6.0, 0.0, -150.0),
+    Vec3::new(-34.0, 0.0, -150.0),
+    Vec3::new(46.0, 0.0, -150.0),
+    Vec3::new(46.0, 0.0, -188.0),
 ];
 
-/// The player's ship, on the first pad.
-pub const SHIP_AT: Vec3 = PADS[0].0;
-/// Where the player boards it: at the foot of its ramp, behind it.
-pub const BOARDING: Vec3 = Vec3::new(SHIP_AT.x, 0.0, SHIP_AT.z + 21.0);
+/// Where the player's ship will wait for them: the middle of the first pad.
+pub const BOARDING: Vec3 = PADS[0];
 /// Within this many metres of it, they are aboard.
 pub const BOARDING_REACH: f32 = 3.0;
 
@@ -148,18 +136,14 @@ pub enum Prop {
         color: [f32; 4],
     },
     /// A statue on its plinth, looking toward `facing`; `scale` 1 is life-size.
-    Statue {
-        at: Vec2,
-        scale: f32,
-        facing: Vec2,
-    },
+    Statue { at: Vec2, scale: f32, facing: Vec2 },
     /// A bed (in the cabin).
     Bed { min: Vec2, max: Vec2 },
     /// A desk with a screen (in the cabin).
     Desk { min: Vec2, max: Vec2 },
 }
 
-/// Everything standing on the deck but the ships.
+/// Everything standing on the deck.
 pub fn props() -> Vec<Prop> {
     let v = Vec2::new;
     let mut props = vec![
@@ -245,19 +229,6 @@ pub fn props() -> Vec<Prop> {
     props
 }
 
-/// The ground a ship covers, for walking around it (its wings and nose stand above a head).
-pub fn ship_footprint(at: Vec3, kind: ShipKind) -> (Vec2, Vec2) {
-    let (half_width, front, back) = match kind {
-        ShipKind::Explorer => (3.6, 13.5, 14.0),
-        ShipKind::Hauler => (5.5, 16.0, 16.0),
-        ShipKind::Shuttle => (3.2, 8.0, 8.0),
-    };
-    (
-        Vec2::new(at.x - half_width, at.z - front),
-        Vec2::new(at.x + half_width, at.z + back),
-    )
-}
-
 /// What a cell of the deck is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cell {
@@ -312,9 +283,6 @@ impl Deck {
             if let Some(ground) = footprint(&prop) {
                 deck.obstacles.push(ground);
             }
-        }
-        for (at, kind) in PADS {
-            deck.obstacles.push(ship_footprint(at, kind));
         }
         deck
     }
@@ -477,8 +445,7 @@ mod tests {
         assert!(!deck.walkable(-1.0, 6.0, 0.35));
         // Into the force field's open space.
         assert!(!deck.walkable(6.0, -213.0, 0.35));
-        // Into the ship, a planter, the tower.
-        assert!(!deck.walkable(SHIP_AT.x, SHIP_AT.z, 0.35));
+        // Into a planter, the tower.
         assert!(!deck.walkable(-8.0, -40.0, 0.35));
         assert!(!deck.walkable(-50.0, -118.0, 0.35));
         // But the promenade's middle is open.

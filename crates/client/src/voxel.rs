@@ -7,7 +7,7 @@
 //! A grid has its own size of voxel: a quarter of a metre aboard, a sixteenth for a person, metres
 //! for the giant station seen from afar.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -95,7 +95,10 @@ impl Grid {
         if let Some(i) = self.palette.iter().skip(1).position(|p| *p == paint) {
             return (i + 1) as Voxel;
         }
-        assert!(self.palette.len() < 256, "a grid's palette holds 255 paints");
+        assert!(
+            self.palette.len() < 256,
+            "a grid's palette holds 255 paints"
+        );
         self.palette.push(paint);
         (self.palette.len() - 1) as Voxel
     }
@@ -104,7 +107,6 @@ impl Grid {
         self.palette[voxel as usize].finish
     }
 
-    #[cfg(test)]
     pub fn get(&self, p: IVec3) -> Voxel {
         let (chunk, i) = split(p);
         self.chunks.get(&chunk).map_or(AIR, |c| c[i])
@@ -152,21 +154,100 @@ impl Grid {
 
     /// The meshes, one per region and finish, in the grid's frame (metres).
     pub fn meshes(&self) -> Vec<(Finish, Mesh)> {
-        let mut regions: HashMap<IVec3, HashMap<Finish, Faces>> = HashMap::new();
-        for (&key, chunk) in &self.chunks {
-            if chunk.iter().all(|v| *v == AIR) {
-                continue;
+        self.regions()
+            .into_iter()
+            .flat_map(|region| self.region_meshes(region))
+            .collect()
+    }
+
+    /// The regions that have voxels.
+    pub fn regions(&self) -> HashSet<IVec3> {
+        self.chunks
+            .keys()
+            .map(|key| key.div_euclid(IVec3::splat(REGION)))
+            .collect()
+    }
+
+    /// The region a voxel is in.
+    pub fn region_of(p: IVec3) -> IVec3 {
+        p.div_euclid(IVec3::splat(CHUNK))
+            .div_euclid(IVec3::splat(REGION))
+    }
+
+    /// One region's meshes, one per finish.
+    pub fn region_meshes(&self, region: IVec3) -> Vec<(Finish, Mesh)> {
+        let mut faces: HashMap<Finish, Faces> = HashMap::new();
+        for z in 0..REGION {
+            for y in 0..REGION {
+                for x in 0..REGION {
+                    let key = region * REGION + IVec3::new(x, y, z);
+                    let Some(chunk) = self.chunks.get(&key) else {
+                        continue;
+                    };
+                    if chunk.iter().all(|v| *v == AIR) {
+                        continue;
+                    }
+                    let padded = self.padded(key, chunk);
+                    self.mesh_chunk(key, &padded, &mut faces);
+                }
             }
-            let padded = self.padded(key, chunk);
-            let region = key.div_euclid(IVec3::splat(REGION));
-            self.mesh_chunk(key, &padded, regions.entry(region).or_default());
         }
-        regions
-            .into_values()
-            .flatten()
+        faces
+            .into_iter()
             .filter(|(_, faces)| !faces.indices.is_empty())
             .map(|(finish, faces)| (finish, faces.build()))
             .collect()
+    }
+
+    /// How many paints the grid has (air included).
+    pub fn paint_count(&self) -> usize {
+        self.palette.len()
+    }
+
+    /// A paint's colour.
+    pub fn color(&self, voxel: Voxel) -> [f32; 4] {
+        self.palette[voxel as usize].color
+    }
+
+    /// The first voxel a ray meets within `reach` metres, and the face it meets (the normal of
+    /// that face, pointing back toward where the ray came from).
+    pub fn raycast(&self, from: Vec3, dir: Vec3, reach: f32) -> Option<(IVec3, IVec3)> {
+        let dir = dir.try_normalize()?;
+        let o = (from - self.origin) / self.scale;
+        let mut cell = o.floor().as_ivec3();
+        let step = dir.signum().as_ivec3();
+        let inverse = dir.abs().recip();
+        let mut next = Vec3::ZERO;
+        for axis in 0..3 {
+            next[axis] = if dir[axis] > 0.0 {
+                (cell[axis] as f32 + 1.0 - o[axis]) * inverse[axis]
+            } else if dir[axis] < 0.0 {
+                (o[axis] - cell[axis] as f32) * inverse[axis]
+            } else {
+                f32::INFINITY
+            };
+        }
+        let limit = reach / self.scale;
+        let mut normal = IVec3::ZERO;
+        loop {
+            if self.get(cell) != AIR {
+                return Some((cell, normal));
+            }
+            let axis = if next.x < next.y && next.x < next.z {
+                0
+            } else if next.y < next.z {
+                1
+            } else {
+                2
+            };
+            if next[axis] > limit {
+                return None;
+            }
+            cell[axis] += step[axis];
+            normal = IVec3::ZERO;
+            normal[axis] = -step[axis];
+            next[axis] += inverse[axis];
+        }
     }
 
     /// A chunk with a voxel of its neighbours' all round.
@@ -318,7 +399,14 @@ struct Faces {
 
 impl Faces {
     /// A face through its corners (in the order u, u+w, u+w+v, v), facing `normal`.
-    fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, color: [f32; 4], ao: [u8; 4], positive: bool) {
+    fn quad(
+        &mut self,
+        corners: [Vec3; 4],
+        normal: Vec3,
+        color: [f32; 4],
+        ao: [u8; 4],
+        positive: bool,
+    ) {
         let first = self.positions.len() as u32;
         for (c, a) in corners.iter().zip(ao) {
             self.positions.push(c.to_array());
@@ -365,7 +453,9 @@ pub struct VoxelPlugin;
 
 impl Plugin for VoxelPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, make_materials);
+        app.init_resource::<MeshQueue>()
+            .add_systems(PreStartup, make_materials)
+            .add_systems(PostUpdate, (redraw_bodies, release_meshes));
     }
 }
 
@@ -403,15 +493,139 @@ fn make_materials(mut commands: Commands, mut materials: ResMut<Assets<StandardM
     commands.insert_resource(VoxelMaterials(handles));
 }
 
-/// A grid's meshes, spawned as children of whatever `parent` spawns under.
+/// A grid in the scene that can change: its meshes, by region, are drawn again where it changed
+/// (by [`redraw_bodies`]). Anything may change it, and the player in build mode.
+#[derive(Component)]
+pub struct VoxelBody {
+    pub grid: Grid,
+    drawn: HashMap<IVec3, Vec<Entity>>,
+    dirty: HashSet<IVec3>,
+}
+
+impl VoxelBody {
+    pub fn new(grid: Grid) -> Self {
+        let dirty = grid.regions();
+        Self {
+            grid,
+            drawn: HashMap::new(),
+            dirty,
+        }
+    }
+
+    /// Changes a voxel; the regions it shades (its neighbours') are drawn again.
+    pub fn set(&mut self, p: IVec3, voxel: Voxel) {
+        self.grid.set(p, voxel);
+        for z in -1..=1 {
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    self.dirty.insert(Grid::region_of(p + IVec3::new(x, y, z)));
+                }
+            }
+        }
+    }
+}
+
+/// Triangles handed to the GPU in one frame at most: a burst of millions at once (the station
+/// spawning) can make the driver give up the device.
+const TRIANGLES_PER_FRAME: usize = 40_000;
+
+fn triangles(mesh: &Mesh) -> usize {
+    mesh.indices().map_or(0, |i| i.len() / 3)
+}
+
+/// Meshes waiting to be shown, a frame's worth at a time: under which entity, their finish,
+/// whether they cast shadows.
+#[derive(Resource, Default)]
+pub struct MeshQueue(VecDeque<(Entity, Finish, Mesh, bool)>);
+
+fn release_meshes(
+    mut commands: Commands,
+    mut queue: ResMut<MeshQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    materials: Res<VoxelMaterials>,
+) {
+    let mut budget = TRIANGLES_PER_FRAME;
+    while let Some((_, _, mesh, _)) = queue.0.front() {
+        let n = triangles(mesh);
+        if n > budget && budget < TRIANGLES_PER_FRAME {
+            break;
+        }
+        budget = budget.saturating_sub(n);
+        let Some((parent, finish, mesh, shadows)) = queue.0.pop_front() else {
+            break;
+        };
+        // Gone with the session.
+        if commands.get_entity(parent).is_err() {
+            continue;
+        }
+        let mut part = commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(materials.get(finish)),
+            ChildOf(parent),
+        ));
+        if !shadows {
+            part.insert(bevy::light::NotShadowCaster);
+        }
+    }
+}
+
+/// Draws again the regions of voxel bodies that changed (all of a body's on its first frames),
+/// a frame's worth of triangles at a time.
+pub fn redraw_bodies(
+    mut commands: Commands,
+    mut bodies: Query<(Entity, &mut VoxelBody)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    materials: Res<VoxelMaterials>,
+) {
+    let mut budget = TRIANGLES_PER_FRAME;
+    for (entity, mut body) in &mut bodies {
+        let body = &mut *body;
+        while budget > 0 {
+            let Some(region) = body.dirty.iter().next().copied() else {
+                break;
+            };
+            body.dirty.remove(&region);
+            for old in body.drawn.remove(&region).unwrap_or_default() {
+                if let Ok(mut e) = commands.get_entity(old) {
+                    e.despawn();
+                }
+            }
+            let parts: Vec<Entity> = body
+                .grid
+                .region_meshes(region)
+                .into_iter()
+                .map(|(finish, mesh)| {
+                    budget = budget.saturating_sub(triangles(&mesh));
+                    commands
+                        .spawn((
+                            Mesh3d(meshes.add(mesh)),
+                            MeshMaterial3d(materials.get(finish)),
+                            ChildOf(entity),
+                        ))
+                        .id()
+                })
+                .collect();
+            if !parts.is_empty() {
+                body.drawn.insert(region, parts);
+            }
+        }
+    }
+}
+
+/// A grid's meshes, shown under an entity spawned under `parent`, a few each frame; casting
+/// shadows or not (shadows are drawn again for every cascade: only what must hide the Sun casts
+/// them).
 pub fn spawn_grid(
     parent: &mut ChildSpawnerCommands,
     grid: &Grid,
-    meshes: &mut Assets<Mesh>,
-    materials: &VoxelMaterials,
+    queue: &mut MeshQueue,
+    shadows: bool,
 ) {
+    let holder = parent
+        .spawn((Transform::default(), Visibility::default()))
+        .id();
     for (finish, mesh) in grid.meshes() {
-        parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(materials.get(finish))));
+        queue.0.push_back((holder, finish, mesh, shadows));
     }
 }
 
@@ -482,5 +696,22 @@ mod tests {
         assert_eq!(grid.get(IVec3::new(3, 3, 3)), stone);
         assert_eq!(grid.get(IVec3::new(4, 0, 0)), AIR);
         assert_eq!(grid.get(IVec3::new(-1, 0, 0)), AIR);
+    }
+
+    #[test]
+    fn a_ray_finds_the_first_voxel_and_the_face_it_meets() {
+        let mut grid = Grid::with_origin(0.25, Vec3::new(0.0, -0.5, 0.0));
+        let stone = grid.paint([0.5, 0.5, 0.5], Finish::Matte);
+        grid.set(IVec3::new(0, 0, -8), stone);
+        grid.set(IVec3::new(0, 0, -12), stone);
+        // From 1 m in front of it (z = 0), looking along -z, at the height of voxel row 0.
+        let from = Vec3::new(0.1, -0.4, 0.1);
+        let (cell, normal) = grid.raycast(from, Vec3::NEG_Z, 10.0).unwrap();
+        assert_eq!(cell, IVec3::new(0, 0, -8));
+        assert_eq!(normal, IVec3::Z);
+        // Out of reach, nothing.
+        assert!(grid.raycast(from, Vec3::NEG_Z, 1.5).is_none());
+        // Up, nothing either.
+        assert!(grid.raycast(from, Vec3::Y, 10.0).is_none());
     }
 }

@@ -5,6 +5,7 @@ mod atmosphere;
 mod avatar;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+mod compas;
 mod hud;
 mod journal;
 mod menu;
@@ -159,6 +160,7 @@ fn main() {
             terrain::TerrainPlugin,
             atmosphere::AtmospherePlugin,
             voxel::VoxelPlugin,
+            compas::CompasPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

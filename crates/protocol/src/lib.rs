@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -44,6 +44,17 @@ pub enum ClientMessage {
     Moved { place: Place },
     /// A quest of the journal done, by its id.
     QuestDone { quest: String },
+    /// A voxel of the station changed, in build mode.
+    Edit { edit: VoxelEdit },
+}
+
+/// A voxel of Everlasting Encounter changed: where (in voxels of its insides' grid, a quarter of a
+/// metre each, from the station's origin), and what it is now (an index into the station's
+/// paints, in the order the client lays them out; 0 is air).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoxelEdit {
+    pub at: [i32; 3],
+    pub voxel: u8,
 }
 
 /// Where a player stands aboard Everlasting Encounter: metres in the station's own frame (its deck at y = 0, its
@@ -61,6 +72,8 @@ pub enum ServerMessage {
     Welcome(Box<Welcome>),
     /// The handshake failed; the server closes the connection after it.
     Rejected { reason: String },
+    /// Someone else changed a voxel of the station.
+    Edited { edit: VoxelEdit },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -85,6 +98,9 @@ pub struct Welcome {
     pub quests_done: Vec<String>,
     /// How many people have come aboard so far.
     pub players: u64,
+    /// Every change made to the station's voxels so far, in order.
+    #[serde(default)]
+    pub station_edits: Vec<VoxelEdit>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

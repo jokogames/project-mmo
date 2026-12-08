@@ -1,17 +1,28 @@
-//! The player's body, in voxels of a sixteenth of a metre: an explorer of the baroque age of
-//! space, in a long navy coat with gilded buttons and epaulettes, a white cravat, a crimson sash,
-//! cream breeches and black boots, a gold circlet in their hair. A head, a torso with its coat's
-//! tails, two arms and two legs, each turning about its joint: walking, running and jumping are
-//! animated by swinging them.
+//! The player's body: a small figure of smooth, simple shapes (capsules, spheres, a flared coat),
+//! cheap to draw. An explorer of the baroque age of space, in a long navy coat with gilded buttons,
+//! cuffs and epaulettes, a white cravat, a crimson sash, cream breeches and black boots, a gold
+//! circlet in their hair. A head, a torso with its coat's skirt, two arms and two legs, each
+//! turning about its joint: walking, running and jumping are animated by swinging them.
 //!
-//! The body faces -z; it stands on y = 0, 29 voxels (1.81 m) tall.
+//! On their back, in a holder of leather and brass, they carry the Compas: the small building
+//! module that flies out in build mode ([`crate::compas`]).
+//!
+//! The body faces -z; it stands on y = 0, about 1.8 m tall.
 
 use bevy::prelude::*;
 
-use crate::voxel::{Finish, Grid, VoxelMaterials, spawn_grid};
+/// The hips' height: the legs hang from them, the torso stands on them.
+pub const HIP: f32 = 0.81;
+/// The shoulders' height and how far apart.
+const SHOULDER: Vec3 = Vec3::new(0.27, 1.37, 0.0);
+/// The neck's height.
+const NECK: f32 = 1.44;
+/// Where the Compas sits in its holder, from the hips.
+pub const COMPAS_DOCK: Vec3 = Vec3::new(0.0, 0.56, 0.25);
 
-/// Metres a side of a voxel of the body.
-const S: f32 = 1.0 / 16.0;
+/// The Compas in its holder on the body's back: hidden while it flies.
+#[derive(Component)]
+pub struct DockedCompas;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limb {
@@ -32,136 +43,292 @@ pub enum Gait {
     Jumping,
 }
 
-struct Colors {
-    coat: u8,
-    gold: u8,
-    linen: u8,
-    sash: u8,
-    breeches: u8,
-    boots: u8,
-    skin: u8,
-    hair: u8,
-    eye: u8,
+struct Look {
+    coat: Handle<StandardMaterial>,
+    gold: Handle<StandardMaterial>,
+    linen: Handle<StandardMaterial>,
+    sash: Handle<StandardMaterial>,
+    breeches: Handle<StandardMaterial>,
+    boots: Handle<StandardMaterial>,
+    skin: Handle<StandardMaterial>,
+    hair: Handle<StandardMaterial>,
+    eye: Handle<StandardMaterial>,
+    leather: Handle<StandardMaterial>,
+    lapis: Handle<StandardMaterial>,
+    glow: Handle<StandardMaterial>,
 }
 
-fn colors(grid: &mut Grid) -> Colors {
-    Colors {
-        coat: grid.paint([0.018, 0.028, 0.1], Finish::Matte),
-        gold: grid.paint([0.95, 0.62, 0.18], Finish::Metal),
-        linen: grid.paint([0.85, 0.82, 0.75], Finish::Matte),
-        sash: grid.paint([0.3, 0.012, 0.02], Finish::Matte),
-        breeches: grid.paint([0.55, 0.5, 0.4], Finish::Matte),
-        boots: grid.paint([0.02, 0.015, 0.012], Finish::Polished),
-        skin: grid.paint([0.6, 0.38, 0.26], Finish::Matte),
-        hair: grid.paint([0.06, 0.03, 0.015], Finish::Matte),
-        eye: grid.paint([0.01, 0.01, 0.02], Finish::Polished),
+impl Look {
+    fn new(materials: &mut Assets<StandardMaterial>) -> Self {
+        let mut m = |r: f32, g: f32, b: f32, rough: f32, metal: f32| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(r, g, b),
+                perceptual_roughness: rough,
+                metallic: metal,
+                ..default()
+            })
+        };
+        Self {
+            coat: m(0.05, 0.08, 0.24, 0.7, 0.0),
+            gold: m(0.98, 0.72, 0.3, 0.3, 0.8),
+            linen: m(0.93, 0.91, 0.86, 0.8, 0.0),
+            sash: m(0.55, 0.04, 0.06, 0.6, 0.0),
+            breeches: m(0.8, 0.75, 0.64, 0.8, 0.0),
+            boots: m(0.04, 0.03, 0.03, 0.25, 0.0),
+            skin: m(0.8, 0.58, 0.45, 0.65, 0.0),
+            hair: m(0.12, 0.07, 0.04, 0.8, 0.0),
+            eye: m(0.02, 0.02, 0.03, 0.15, 0.0),
+            leather: m(0.24, 0.12, 0.05, 0.55, 0.0),
+            lapis: m(0.06, 0.14, 0.55, 0.2, 0.3),
+            glow: materials.add(StandardMaterial {
+                base_color: Color::BLACK,
+                emissive: LinearRgba::rgb(1.0, 4.0, 6.0),
+                ..default()
+            }),
+        }
     }
 }
 
-/// A part of the body: its voxels, from `lo` to `hi` (excluded) about its joint, each asked what
-/// it is (`i, j, k` counted from `lo`; k = 0 is the front).
-fn part(lo: IVec3, hi: IVec3, what: impl Fn(&Colors, IVec3) -> Option<u8>) -> Grid {
-    let mut grid = Grid::with_origin(S, lo.as_vec3() * S);
-    let c = colors(&mut grid);
-    let size = hi - lo;
-    for k in 0..size.z {
-        for j in 0..size.y {
-            for i in 0..size.x {
-                let q = IVec3::new(i, j, k);
-                if let Some(v) = what(&c, q) {
-                    grid.set(q, v);
-                }
-            }
+/// A piece of a limb: its mesh, its material, where it sits about the joint.
+type Piece = (Handle<Mesh>, Handle<StandardMaterial>, Transform);
+
+fn at(x: f32, y: f32, z: f32) -> Transform {
+    Transform::from_xyz(x, y, z)
+}
+
+fn leg(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
+    vec![
+        // Thigh and shin in one, the boot over the shin, the foot forward.
+        (
+            meshes.add(Capsule3d::new(0.075, 0.5)),
+            l.breeches.clone(),
+            at(0.0, -0.33, 0.0),
+        ),
+        (
+            meshes.add(Capsule3d::new(0.085, 0.22)),
+            l.boots.clone(),
+            at(0.0, -0.6, 0.0),
+        ),
+        (
+            meshes.add(Sphere::new(0.085)),
+            l.boots.clone(),
+            at(0.0, -0.76, -0.06).with_scale(Vec3::new(0.95, 0.55, 1.5)),
+        ),
+        (
+            meshes.add(Torus::new(0.07, 0.1)),
+            l.gold.clone(),
+            at(0.0, -0.46, 0.0),
+        ),
+    ]
+}
+
+fn torso(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
+    let mut pieces = vec![
+        // The body of the coat, a little flattened front to back.
+        (
+            meshes.add(Capsule3d::new(0.19, 0.3)),
+            l.coat.clone(),
+            at(0.0, 0.36, 0.0).with_scale(Vec3::new(1.1, 1.0, 0.8)),
+        ),
+        // Its skirt, flaring over the thighs, a gilded hem.
+        (
+            meshes.add(ConicalFrustum {
+                radius_top: 0.2,
+                radius_bottom: 0.29,
+                height: 0.34,
+            }),
+            l.coat.clone(),
+            at(0.0, -0.12, 0.0).with_scale(Vec3::new(1.0, 1.0, 0.85)),
+        ),
+        (
+            meshes.add(Torus::new(0.275, 0.3)),
+            l.gold.clone(),
+            at(0.0, -0.29, 0.0).with_scale(Vec3::new(1.0, 1.0, 0.85)),
+        ),
+        // The sash at the waist.
+        (
+            meshes.add(Torus::new(0.17, 0.22)),
+            l.sash.clone(),
+            at(0.0, 0.1, 0.0).with_scale(Vec3::new(1.0, 1.6, 0.82)),
+        ),
+        // The cravat at the throat.
+        (
+            meshes.add(Sphere::new(0.07)),
+            l.linen.clone(),
+            at(0.0, 0.58, -0.12).with_scale(Vec3::new(1.0, 1.3, 0.6)),
+        ),
+    ];
+    // The holder on the back: a case of leather, brass straps, a cradle for the Compas.
+    pieces.push((
+        meshes.add(Capsule3d::new(0.1, 0.16)),
+        l.leather.clone(),
+        at(0.0, 0.34, 0.2).with_scale(Vec3::new(1.25, 1.0, 0.6)),
+    ));
+    for x in [-0.11, 0.11] {
+        pieces.push((
+            meshes.add(Torus::new(0.18, 0.2)),
+            l.gold.clone(),
+            Transform::from_xyz(x, 0.42, 0.02)
+                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                .with_scale(Vec3::new(1.0, 1.0, 0.75)),
+        ));
+    }
+    pieces.push((
+        meshes.add(Torus::new(0.075, 0.095)),
+        l.gold.clone(),
+        at(COMPAS_DOCK.x, COMPAS_DOCK.y - 0.05, COMPAS_DOCK.z),
+    ));
+    // Two rows of gilded buttons.
+    for x in [-0.07, 0.07] {
+        for y in [0.26, 0.38, 0.5] {
+            pieces.push((
+                meshes.add(Sphere::new(0.018)),
+                l.gold.clone(),
+                at(x, y, -0.15),
+            ));
         }
     }
-    grid
+    pieces
 }
 
-fn head() -> Grid {
-    part(IVec3::new(-3, 0, -3), IVec3::new(3, 6, 3), |c, q| {
-        let (i, j, k) = (q.x, q.y, q.z);
-        let shell = i == 0 || i == 5 || k == 0 || k == 5 || j == 5;
-        if j == 4 && shell {
-            return Some(c.gold);
-        }
-        if j == 5 || k >= 4 || ((i == 0 || i == 5) && j >= 3) {
-            return Some(c.hair);
-        }
-        if k == 0 && j == 3 && (i == 1 || i == 4) {
-            return Some(c.eye);
-        }
-        Some(c.skin)
-    })
+fn head(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
+    let mut pieces = vec![
+        (
+            meshes.add(Capsule3d::new(0.05, 0.05)),
+            l.skin.clone(),
+            at(0.0, 0.03, 0.0),
+        ),
+        (
+            meshes.add(Sphere::new(0.135)),
+            l.skin.clone(),
+            at(0.0, 0.2, 0.0),
+        ),
+        // The hair, over the top and the back of the head.
+        (
+            meshes.add(Sphere::new(0.145)),
+            l.hair.clone(),
+            at(0.0, 0.235, 0.03),
+        ),
+        // The circlet.
+        (
+            meshes.add(Torus::new(0.135, 0.152)),
+            l.gold.clone(),
+            Transform::from_xyz(0.0, 0.27, 0.01).with_rotation(Quat::from_rotation_x(-0.2)),
+        ),
+    ];
+    for x in [-0.045, 0.045] {
+        pieces.push((
+            meshes.add(Sphere::new(0.017)),
+            l.eye.clone(),
+            at(x, 0.21, -0.125),
+        ));
+    }
+    pieces
 }
 
-fn torso() -> Grid {
-    part(IVec3::new(-4, -5, -2), IVec3::new(4, 10, 2), |c, q| {
-        let (i, j, k) = (q.x, q.y - 5, q.z);
-        if j < 0 {
-            // The coat's tails, open in front, round the legs.
-            let around = i == 0 || i == 7 || k == 3;
-            return around.then_some(if j == -5 { c.gold } else { c.coat });
-        }
-        if k == 0 && (3..=4).contains(&i) && j >= 7 {
-            return Some(c.linen);
-        }
-        if j == 2 {
-            return Some(if k == 0 && (3..=4).contains(&i) { c.gold } else { c.sash });
-        }
-        if k == 0 && (i == 2 || i == 5) && j % 2 == 1 && j < 9 {
-            return Some(c.gold);
-        }
-        if j == 9 && (i == 0 || i == 7) {
-            return Some(c.gold);
-        }
-        Some(c.coat)
-    })
+/// The Compas: a gilded sphere, a band of lapis round it, a glowing eye, two small fins.
+fn compas(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
+    let mut pieces = vec![
+        (
+            meshes.add(Sphere::new(0.075)),
+            l.gold.clone(),
+            Transform::IDENTITY,
+        ),
+        (
+            meshes.add(Torus::new(0.07, 0.086)),
+            l.lapis.clone(),
+            Transform::IDENTITY,
+        ),
+        (
+            meshes.add(Sphere::new(0.028)),
+            l.glow.clone(),
+            at(0.0, 0.0, 0.065),
+        ),
+    ];
+    for x in [-1.0f32, 1.0] {
+        pieces.push((
+            meshes.add(Sphere::new(0.04)),
+            l.lapis.clone(),
+            at(x * 0.085, 0.01, 0.0).with_scale(Vec3::new(0.45, 0.25, 1.1)),
+        ));
+    }
+    pieces
 }
 
-fn arm() -> Grid {
-    part(IVec3::new(-1, -11, -1), IVec3::new(2, 1, 2), |c, q| {
-        Some(match q.y {
-            0..2 => c.skin,
-            2 => c.gold,
-            11 => c.gold,
-            _ => c.coat,
-        })
-    })
-}
-
-fn leg() -> Grid {
-    part(IVec3::new(-1, -13, -1), IVec3::new(2, 0, 2), |c, q| {
-        Some(match q.y {
-            0..5 => c.boots,
-            5 => c.gold,
-            _ => c.breeches,
-        })
-    })
+fn arm(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Piece> {
+    vec![
+        (
+            meshes.add(Capsule3d::new(0.06, 0.46)),
+            l.coat.clone(),
+            at(0.0, -0.29, 0.0),
+        ),
+        (
+            meshes.add(Torus::new(0.05, 0.072)),
+            l.gold.clone(),
+            at(0.0, -0.52, 0.0),
+        ),
+        (
+            meshes.add(Sphere::new(0.055)),
+            l.skin.clone(),
+            at(0.0, -0.63, 0.0),
+        ),
+        // The epaulette.
+        (
+            meshes.add(Sphere::new(0.08)),
+            l.gold.clone(),
+            at(0.0, 0.02, 0.0).with_scale(Vec3::new(1.25, 0.45, 1.05)),
+        ),
+    ]
 }
 
 /// The body, spawned under `parent`, its joints tagged with their [`Limb`].
 pub fn spawn_avatar(
     parent: &mut ChildSpawnerCommands,
     meshes: &mut Assets<Mesh>,
-    materials: &VoxelMaterials,
+    materials: &mut Assets<StandardMaterial>,
 ) {
+    let look = Look::new(materials);
     let parts = [
-        (Limb::LeftLeg, leg(), Vec3::new(-2.0, 13.0, 0.0)),
-        (Limb::RightLeg, leg(), Vec3::new(1.0, 13.0, 0.0)),
-        (Limb::Torso, torso(), Vec3::new(0.0, 13.0, 0.0)),
-        (Limb::Head, head(), Vec3::new(0.0, 23.0, 0.0)),
-        (Limb::LeftArm, arm(), Vec3::new(-6.0, 22.0, 0.0)),
-        (Limb::RightArm, arm(), Vec3::new(5.0, 22.0, 0.0)),
+        (Limb::LeftLeg, leg(meshes, &look), Vec3::new(-0.1, HIP, 0.0)),
+        (Limb::RightLeg, leg(meshes, &look), Vec3::new(0.1, HIP, 0.0)),
+        (Limb::Torso, torso(meshes, &look), Vec3::new(0.0, HIP, 0.0)),
+        (Limb::Head, head(meshes, &look), Vec3::new(0.0, NECK, 0.0)),
+        (
+            Limb::LeftArm,
+            arm(meshes, &look),
+            SHOULDER * Vec3::new(-1.0, 1.0, 1.0),
+        ),
+        (Limb::RightArm, arm(meshes, &look), SHOULDER),
     ];
-    for (limb, grid, joint) in parts {
+    let mut module = Some(compas(meshes, &look));
+    for (limb, pieces, joint) in parts {
         parent
             .spawn((
                 limb,
-                Rest(joint * S),
-                Transform::from_translation(joint * S),
+                Rest(joint),
+                Transform::from_translation(joint),
                 Visibility::default(),
             ))
-            .with_children(|p| spawn_grid(p, &grid, meshes, materials));
+            .with_children(|p| {
+                for (mesh, material, transform) in pieces {
+                    p.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform));
+                }
+                if limb == Limb::Torso
+                    && let Some(module) = module.take()
+                {
+                    // Its eye looks back, out of the holder.
+                    p.spawn((
+                        DockedCompas,
+                        Transform::from_translation(COMPAS_DOCK),
+                        Visibility::default(),
+                    ))
+                    .with_children(|c| {
+                        for (mesh, material, transform) in module {
+                            c.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform));
+                        }
+                    });
+                }
+            });
     }
 }
 
@@ -185,7 +352,11 @@ pub fn pose(
             let amp = (0.35 + speed * 0.07).min(0.95);
             let s = phase.sin() * amp;
             let run = ((speed - 3.0) / 5.0).clamp(0.0, 1.0);
-            (s, 0.25 * run, (phase.sin() * 2.0).abs() * 0.03 * (0.5 + run))
+            (
+                s,
+                0.25 * run,
+                (phase.sin() * 2.0).abs() * 0.03 * (0.5 + run),
+            )
         }
         _ => {
             *phase = 0.0;
@@ -211,7 +382,7 @@ pub fn pose(
         };
         transform.rotation = Quat::from_rotation_x(angle) * side;
         // The upper body leans forward from the hips: what hangs from it moves with it.
-        let hip = Vec3::new(0.0, 13.0 * S, 0.0);
+        let hip = Vec3::new(0.0, HIP, 0.0);
         let upper = matches!(limb, Limb::Head | Limb::LeftArm | Limb::RightArm);
         let at = if upper {
             hip + Quat::from_rotation_x(-lean) * (rest.0 - hip)

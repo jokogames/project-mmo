@@ -68,7 +68,7 @@ struct Waypoint;
 #[derive(Component)]
 struct WaypointLabel;
 
-const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   J journal";
+const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   J journal";
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (

@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::sol::sol;
-use mmo_protocol::{GalaxyInfo, Place, Welcome};
+use mmo_protocol::{GalaxyInfo, Place, VoxelEdit, Welcome};
 use serde::{Deserialize, Serialize};
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
@@ -18,6 +18,12 @@ const FORMAT: u32 = 4;
 /// The longest quest id kept, and the most quests one player can have done.
 const MAX_QUEST_ID: usize = 64;
 const MAX_QUESTS: usize = 256;
+
+/// How far from the station's origin a voxel may be changed (in its voxels: 2 km), how many
+/// paints there are at most, and how many changed voxels are kept.
+const MAX_EDIT_REACH: i32 = 8_000;
+const MAX_PAINT: u8 = 63;
+const MAX_EDITS: usize = 1_000_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PlayerRecord {
@@ -38,6 +44,9 @@ struct Saved {
     /// When the universe clock read zero, in seconds since 1970.
     epoch: f64,
     players: BTreeMap<String, PlayerRecord>,
+    /// The station's changed voxels.
+    #[serde(default)]
+    station_edits: Vec<VoxelEdit>,
 }
 
 pub struct Galaxy {
@@ -45,6 +54,8 @@ pub struct Galaxy {
     path: PathBuf,
     epoch: f64,
     players: BTreeMap<String, PlayerRecord>,
+    /// The station's changed voxels: what each is now, by where it is.
+    station_edits: BTreeMap<[i32; 3], u8>,
     dirty: bool,
 }
 
@@ -68,6 +79,11 @@ impl Galaxy {
                         path,
                         epoch: saved.epoch,
                         players: saved.players,
+                        station_edits: saved
+                            .station_edits
+                            .into_iter()
+                            .map(|e| (e.at, e.voxel))
+                            .collect(),
                         dirty: false,
                     });
                 }
@@ -87,6 +103,7 @@ impl Galaxy {
             path,
             epoch: now(),
             players: BTreeMap::new(),
+            station_edits: BTreeMap::new(),
             dirty: true,
         })
     }
@@ -121,7 +138,28 @@ impl Galaxy {
             place: record.place,
             quests_done: record.quests_done.clone(),
             players: self.players.len() as u64,
+            station_edits: self.edits(),
         }
+    }
+
+    fn edits(&self) -> Vec<VoxelEdit> {
+        self.station_edits
+            .iter()
+            .map(|(&at, &voxel)| VoxelEdit { at, voxel })
+            .collect()
+    }
+
+    /// A voxel of the station changed. Whether it was taken (nonsense and too many are not).
+    pub fn edit(&mut self, edit: VoxelEdit) -> bool {
+        let sane = edit.at.iter().all(|c| c.abs() <= MAX_EDIT_REACH) && edit.voxel <= MAX_PAINT;
+        let room =
+            self.station_edits.len() < MAX_EDITS || self.station_edits.contains_key(&edit.at);
+        if !(sane && room) {
+            return false;
+        }
+        self.station_edits.insert(edit.at, edit.voxel);
+        self.dirty = true;
+        true
     }
 
     /// Where a player stands now. Nonsense (not a number, or far off the station) is ignored.
@@ -160,6 +198,7 @@ impl Galaxy {
             seed: self.info.seed,
             epoch: self.epoch,
             players: self.players.clone(),
+            station_edits: self.edits(),
         };
         // Written aside, then moved over the old file: a crash mid-write loses nothing.
         let temporary = self.path.with_extension("json.tmp");
@@ -225,5 +264,38 @@ mod tests {
         assert_eq!(galaxy.player_count(), 0);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn edits_are_kept_and_given_on_arrival() {
+        let dir = std::env::temp_dir().join(format!("mmo-edits-{}", std::process::id()));
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        assert!(galaxy.edit(VoxelEdit {
+            at: [1, 2, 3],
+            voxel: 7
+        }));
+        assert!(galaxy.edit(VoxelEdit {
+            at: [1, 2, 3],
+            voxel: 0
+        }));
+        assert!(!galaxy.edit(VoxelEdit {
+            at: [1, 2, 9_000_000],
+            voxel: 7
+        }));
+        assert!(!galaxy.edit(VoxelEdit {
+            at: [0, 0, 0],
+            voxel: 200
+        }));
+        galaxy.save().unwrap();
+        let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let welcome = again.arrive("someone");
+        assert_eq!(
+            welcome.station_edits,
+            vec![VoxelEdit {
+                at: [1, 2, 3],
+                voxel: 0
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

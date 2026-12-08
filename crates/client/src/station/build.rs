@@ -70,8 +70,7 @@ fn guide(grid: &mut Grid, p: &Paints, deck: &Deck) {
                 let d = (c - a).with_y(0.0);
                 let (t, s) = (d.dot(along), d.dot(side));
                 let v = t + 0.6 * s.abs();
-                (c.y > -0.25 && (-0.1..0.3).contains(&v) && s.abs() < 0.85)
-                    .then_some(p.gilt_light)
+                (c.y > -0.25 && (-0.1..0.3).contains(&v) && s.abs() < 0.85).then_some(p.gilt_light)
             },
         );
     }
@@ -175,7 +174,7 @@ fn floor_top(p: &Paints, style: Style, cell_x: i32, gx: i32, gz: i32, c: Vec2) -
                 return p.gold;
             }
             // Round each pad, rings of gold and marble, and lamps.
-            for (at, _) in PADS {
+            for at in PADS {
                 let d = c - Vec2::new(at.x, at.z);
                 let r = d.length();
                 if (13.0..13.5).contains(&r) {
@@ -193,7 +192,7 @@ fn floor_top(p: &Paints, style: Style, cell_x: i32, gx: i32, gz: i32, c: Vec2) -
             }
             if gx.rem_euclid(8) == 0 || gz.rem_euclid(8) == 0 {
                 p.joint
-            } else if hash(IVec3::new(gx.div_euclid(8), gz.div_euclid(8), 0), 2) % 2 == 0 {
+            } else if hash(IVec3::new(gx.div_euclid(8), gz.div_euclid(8), 0), 2).is_multiple_of(2) {
                 p.stone
             } else {
                 p.stone2
@@ -275,7 +274,11 @@ fn facade(p: &Paints, style: Style, a: i32, j: i32, c: i32) -> Face {
             let pilaster = pane == 7 || pane == 0;
             let entablature = c - 3;
             if j < 2 {
-                return if pilaster { proud(p.black) } else { face(p.black) };
+                return if pilaster {
+                    proud(p.black)
+                } else {
+                    face(p.black)
+                };
             }
             if j >= c - 1 {
                 return proud(p.gold);
@@ -288,7 +291,11 @@ fn facade(p: &Paints, style: Style, a: i32, j: i32, c: i32) -> Face {
                 });
             }
             if pilaster {
-                return proud(if j >= entablature - 2 { p.gold } else { p.rosso });
+                return proud(if j >= entablature - 2 {
+                    p.gold
+                } else {
+                    p.rosso
+                });
             }
             if j == 2 || j == entablature - 1 || pane == 1 || pane == 6 {
                 return face(p.gold);
@@ -350,7 +357,11 @@ fn facade(p: &Paints, style: Style, a: i32, j: i32, c: i32) -> Face {
             if o <= 14.0 {
                 return face(p.gold);
             }
-            face(if (a + j).rem_euclid(11) == 0 { p.vein } else { p.marble })
+            face(if (a + j).rem_euclid(11) == 0 {
+                p.vein
+            } else {
+                p.marble
+            })
         }
         Style::Hangar => {
             let bay = a.rem_euclid(24);
@@ -362,7 +373,11 @@ fn facade(p: &Paints, style: Style, a: i32, j: i32, c: i32) -> Face {
                 _ => {}
             }
             if bay < 4 {
-                return proud(if j.rem_euclid(16) == 0 { p.gold } else { p.stone2 });
+                return proud(if j.rem_euclid(16) == 0 {
+                    p.gold
+                } else {
+                    p.stone2
+                });
             }
             let dx = bay as f32 - 13.5;
             let spring = 96.0;
@@ -392,7 +407,11 @@ fn tower_facade(p: &Paints, a: i32, j: i32) -> Face {
     match j {
         0..8 => face(p.black),
         71 | 80 | 95 | 104 => proud(p.gold),
-        72..80 | 96..104 => face(if a.rem_euclid(4) == 0 { p.gold } else { p.screen }),
+        72..80 | 96..104 => face(if a.rem_euclid(4) == 0 {
+            p.gold
+        } else {
+            p.screen
+        }),
         _ if j.rem_euclid(24) == 0 => proud(p.gold),
         _ => face(p.marble),
     }
@@ -401,13 +420,19 @@ fn tower_facade(p: &Paints, a: i32, j: i32) -> Face {
 fn walls(grid: &mut Grid, p: &Paints, deck: &Deck) {
     let (min, max) = deck.grid_bounds();
     let port_ceiling = ROOMS[4].ceiling;
+    // Beyond the force field is open space: no hull there, nothing to hide the view.
+    let open_from = ROOMS[4].z.0 - 2;
     // The hull's cells along the rooms, solid to above the highest ceiling beside them.
-    for z in min.y - 1..=max.y {
+    for z in open_from.max(min.y - 1)..=max.y {
         for x in min.x - 1..=max.x {
             if deck.cell(x, z) != Cell::Hull {
                 continue;
             }
-            let mut ceiling = if in_tower(x, z) { Some(port_ceiling) } else { None };
+            let mut ceiling = if in_tower(x, z) {
+                Some(port_ceiling)
+            } else {
+                None
+            };
             for dz in -1..=1 {
                 for dx in -1..=1 {
                     let near = match deck.cell(x + dx, z + dz) {
@@ -440,7 +465,9 @@ fn walls(grid: &mut Grid, p: &Paints, deck: &Deck) {
             let neighbour = deck.cell(x + dx, z + dz);
             let (from, to) = match neighbour {
                 Cell::Hull => (0, c),
-                Cell::Floor(other) if other != room && ROOMS[other as usize].ceiling < info.ceiling => {
+                Cell::Floor(other)
+                    if other != room && ROOMS[other as usize].ceiling < info.ceiling =>
+                {
                     (vj(ROOMS[other as usize].ceiling), c)
                 }
                 Cell::Field => {
@@ -458,7 +485,11 @@ fn walls(grid: &mut Grid, p: &Paints, deck: &Deck) {
                     (0, 1) => IVec3::new(x * PER_CELL + u, j, (z + 1) * PER_CELL + d),
                     _ => IVec3::new(x * PER_CELL + u, j, z * PER_CELL - 1 - d),
                 };
-                let a = if dx != 0 { z * PER_CELL + u } else { x * PER_CELL + u };
+                let a = if dx != 0 {
+                    z * PER_CELL + u
+                } else {
+                    x * PER_CELL + u
+                };
                 for j in from..to {
                     let f = if tower {
                         tower_facade(p, a, j)
@@ -503,7 +534,11 @@ fn balustrade(grid: &mut Grid, p: &Paints, x: i32, z: i32, dx: i32, dz: i32) {
                 (0, 1) => IVec3::new(x * PER_CELL + u, j, (z + 1) * PER_CELL + d),
                 _ => IVec3::new(x * PER_CELL + u, j, z * PER_CELL - 1 - d),
             };
-            let a = if dx != 0 { z * PER_CELL + u } else { x * PER_CELL + u };
+            let a = if dx != 0 {
+                z * PER_CELL + u
+            } else {
+                x * PER_CELL + u
+            };
             grid.set(at(-2), p.joint);
             grid.set(at(-1), p.stone);
             grid.set(at(0), p.black);
@@ -540,7 +575,11 @@ fn overhead(grid: &mut Grid, p: &Paints, deck: &Deck) {
                             grid,
                             c + 2,
                             if heart {
-                                if info.style == Style::Corridor { p.warm } else { p.gold }
+                                if info.style == Style::Corridor {
+                                    p.warm
+                                } else {
+                                    p.gold
+                                }
                             } else if rib || edge {
                                 p.ivory
                             } else {
@@ -551,7 +590,8 @@ fn overhead(grid: &mut Grid, p: &Paints, deck: &Deck) {
                     }
                     Roof::Glass => {
                         // Gilded beams every three cells, leads of bronze every cell.
-                        let beam = (x.rem_euclid(3) == 0 && i < 2) || (z.rem_euclid(3) == 0 && k < 2);
+                        let beam =
+                            (x.rem_euclid(3) == 0 && i < 2) || (z.rem_euclid(3) == 0 && k < 2);
                         if beam {
                             put(grid, c, p.gold);
                             put(grid, c + 1, p.gold);
@@ -561,10 +601,10 @@ fn overhead(grid: &mut Grid, p: &Paints, deck: &Deck) {
                             put(grid, c, p.bronze);
                             continue;
                         }
-                        if info.style == Style::Promenade {
-                            if let Some(v) = rose_window(p, x, z, gx, gz) {
-                                put(grid, c, v);
-                            }
+                        if info.style == Style::Promenade
+                            && let Some(v) = rose_window(p, x, z, gx, gz)
+                        {
+                            put(grid, c, v);
                         }
                     }
                 }
@@ -615,7 +655,11 @@ fn rose_window(p: &Paints, x: i32, z: i32, gx: i32, gz: i32) -> Option<Voxel> {
     }
     let k = (a / TAU * 12.0).floor() as i32;
     Some(if r < 1.6 {
-        if k.rem_euclid(2) == 0 { p.glass_red } else { p.glass_gold }
+        if k.rem_euclid(2) == 0 {
+            p.glass_red
+        } else {
+            p.glass_gold
+        }
     } else if k.rem_euclid(2) == 0 {
         p.glass_blue
     } else {
@@ -647,8 +691,9 @@ fn prop_voxels(grid: &mut Grid, p: &Paints, prop: &Prop) {
             let (lo, hi) = (v(min.x, 0.0, min.y), v(max.x, height, max.y));
             grid.shape(lo, hi, |c| {
                 let near = |a: f32, l: f32, h: f32| (a - l).min(h - a) < 0.25;
-                let edges =
-                    near(c.x, lo.x, hi.x) as u8 + near(c.y, lo.y, hi.y) as u8 + near(c.z, lo.z, hi.z) as u8;
+                let edges = near(c.x, lo.x, hi.x) as u8
+                    + near(c.y, lo.y, hi.y) as u8
+                    + near(c.z, lo.z, hi.z) as u8;
                 let rib = ((c.z - lo.z) / 1.5).fract() < 0.12;
                 Some(if edges >= 2 {
                     p.gold
@@ -704,14 +749,21 @@ fn prop_voxels(grid: &mut Grid, p: &Paints, prop: &Prop) {
                 let edge_x = (c.x - min.x).min(max.x - c.x);
                 let edge_z = (c.z - min.y).min(max.y - c.z);
                 if c.y > 0.5 && c.y < 0.75 {
-                    return Some(if edge_x < 0.25 || edge_z < 0.25 { p.gold } else { p.wood });
+                    return Some(if edge_x < 0.25 || edge_z < 0.25 {
+                        p.gold
+                    } else {
+                        p.wood
+                    });
                 }
                 (c.y < 0.5 && edge_x < 0.25 && edge_z < 0.25).then_some(p.gold)
             });
             let mid = (min.y + max.y) / 2.0;
             let (lo, hi) = (v(max.x - 0.25, 0.75, mid - 0.9), v(max.x, 1.9, mid + 0.9));
             grid.shape(lo, hi, |c| {
-                let inner = c.y > lo.y + 0.25 && c.y < hi.y - 0.25 && c.z > lo.z + 0.25 && c.z < hi.z - 0.25;
+                let inner = c.y > lo.y + 0.25
+                    && c.y < hi.y - 0.25
+                    && c.z > lo.z + 0.25
+                    && c.z < hi.z - 0.25;
                 Some(if inner { p.screen } else { p.gold })
             });
         }

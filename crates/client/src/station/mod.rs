@@ -1,7 +1,7 @@
 //! Everlasting Encounter (Éternelle Rencontre): humanity's first giant station, near the Sun–Earth
 //! L2 point, where every player first arrives. Its walkable deck ([`deck`]): a cabin, a corridor,
-//! the promenade under the stars, the boarding gallery, the spaceport where the player's ship
-//! waits among others. Built from the layout ([`build`], [`ship`]) and seen from inside against
+//! the promenade under the stars, the boarding gallery, the spaceport, where the player's ship
+//! will wait on its pad. Built from the layout ([`build`]) and seen from inside against
 //! the rest of the giant station ([`outside`]).
 //!
 //! The deck faces away from the Sun: above it is always the night side, the Milky Way overhead.
@@ -14,7 +14,6 @@ mod baroque;
 mod build;
 pub mod deck;
 mod outside;
-mod ship;
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -22,9 +21,9 @@ use bevy::prelude::*;
 pub use deck::{ARRIVAL, ARRIVAL_HEADING, BOARDING, BOARDING_REACH, Deck};
 
 use crate::space::{Focus, Rails, Step, WorldPos, WorldVel, dvec};
+use crate::voxel::{MeshQueue, VoxelBody};
 use crate::{InGame, Screen, Session};
-use crate::voxel::{VoxelMaterials, spawn_grid};
-use deck::{PADS, ROOMS, Style};
+use deck::{ROOMS, Style};
 
 pub struct StationPlugin;
 
@@ -43,19 +42,30 @@ impl Plugin for StationPlugin {
 #[derive(Component)]
 pub struct Station;
 
+/// The station's insides: the voxel body players change in build mode.
+#[derive(Component)]
+pub struct Insides;
+
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_station(
     mut commands: Commands,
     session: Res<Session>,
     time: Res<Time>,
     deck: Res<Deck>,
-    voxels: Res<VoxelMaterials>,
+    mut queue: ResMut<MeshQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut focus: ResMut<Focus>,
 ) {
     let now = session.universe_time(&time);
     let state = mmo_protocol::sol::station_state(&session.welcome.system, now);
-    let insides = build::station(&deck);
+    let mut insides = build::station(&deck);
+    // As the players have changed it.
+    for edit in &session.welcome.station_edits {
+        if (edit.voxel as usize) < insides.paint_count() {
+            insides.set(IVec3::from_array(edit.at), edit.voxel);
+        }
+    }
 
     // The force field across the spaceport's mouth.
     let port = &ROOMS[4];
@@ -81,12 +91,14 @@ pub fn spawn_station(
         .id();
     focus.0 = Some(station);
     commands.entity(station).with_children(|aboard| {
-        spawn_grid(aboard, &insides, &mut meshes, &voxels);
         aboard.spawn((
-            Mesh3d(meshes.add(Rectangle::new(
-                port_max.x - port_min.x,
-                port.ceiling,
-            ))),
+            Insides,
+            VoxelBody::new(insides),
+            Transform::default(),
+            Visibility::default(),
+        ));
+        aboard.spawn((
+            Mesh3d(meshes.add(Rectangle::new(port_max.x - port_min.x, port.ceiling))),
             MeshMaterial3d(field_material),
             Transform::from_xyz(
                 (port_min.x + port_max.x) / 2.0,
@@ -94,14 +106,6 @@ pub fn spawn_station(
                 port_min.y,
             ),
         ));
-
-        // The ships on their pads.
-        for (at, kind) in PADS {
-            let hull = ship::ship(kind);
-            aboard
-                .spawn((Transform::from_translation(at), Visibility::default()))
-                .with_children(|ship| spawn_grid(ship, &hull, &mut meshes, &voxels));
-        }
 
         // Lights: in every room, spread over its floor, warmer in the cabin and the promenade.
         for room in &ROOMS {
@@ -133,7 +137,7 @@ pub fn spawn_station(
             }
         }
 
-        outside::spawn_outside(aboard, &mut meshes, &voxels);
+        outside::spawn_outside(aboard, &mut queue);
     });
 }
 

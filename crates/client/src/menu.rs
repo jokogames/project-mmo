@@ -337,6 +337,14 @@ fn receive(
                 status.connecting = false;
                 commands.remove_resource::<Connection>();
             }
+            NetEvent::Message(ServerMessage::Edited { edit }) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::compas::RemoteEdits>()
+                        .0
+                        .push(edit);
+                });
+            }
             NetEvent::Message(ServerMessage::Transfer { galaxy_id, .. }) => {
                 // Linking galaxies comes later: for now a transfer is only reported.
                 warn!("the server asked for a transfer to galaxy {galaxy_id}, not supported yet");

@@ -2,8 +2,8 @@
 //! deck with ZQSD (WASD on QWERTY, the keys are read by where they sit), jump with Space, and the
 //! mouse turns the view. The station's artificial gravity holds them down.
 //!
-//! The character is built of voxels ([`crate::avatar`]), its limbs swung as it walks, runs and
-//! jumps.
+//! The character is a figure of simple shapes ([`crate::avatar`]), its limbs swung as it walks,
+//! runs and jumps.
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -12,7 +12,6 @@ use mmo_protocol::{ClientMessage, Place};
 
 use crate::avatar::{Gait, Limb, spawn_avatar};
 use crate::net::Connection;
-use crate::voxel::VoxelMaterials;
 use crate::sky::MainCamera;
 use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Station};
 use crate::{InGame, Screen, Session};
@@ -38,7 +37,13 @@ impl Plugin for PlayerPlugin {
         .add_systems(OnExit(Screen::Playing), release_cursor)
         .add_systems(
             Update,
-            (grab_cursor, look, walk, animate, report)
+            (
+                grab_cursor,
+                look,
+                walk.run_if(not(crate::compas::building)),
+                animate,
+                report,
+            )
                 .chain()
                 .run_if(in_state(Screen::Playing)),
         )
@@ -82,8 +87,8 @@ struct ReportTimer(Timer, Place);
 fn spawn_player(
     mut commands: Commands,
     session: Res<Session>,
-    voxels: Res<VoxelMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     stations: Query<Entity, With<Station>>,
 ) {
     let Ok(station) = stations.single() else {
@@ -120,7 +125,7 @@ fn spawn_player(
                 Transform::from_rotation(Quat::from_rotation_y(place.heading)),
                 Visibility::default(),
             ))
-            .with_children(|model| spawn_avatar(model, &mut meshes, &voxels));
+            .with_children(|model| spawn_avatar(model, &mut meshes, &mut materials));
         })
         .id();
     commands.entity(station).add_child(player);
@@ -160,15 +165,23 @@ fn look(
     scroll: Res<AccumulatedMouseScroll>,
     buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&CursorOptions, With<PrimaryWindow>>,
+    compas: Option<Res<crate::compas::Compas>>,
     mut rig: ResMut<CameraRig>,
 ) {
+    let building = compas.is_some_and(|c| c.active);
     let held = windows
         .single()
         .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked)
-        || buttons.pressed(MouseButton::Right);
+        || (buttons.pressed(MouseButton::Right) && !building);
     if held {
         rig.yaw -= motion.delta.x * LOOK_SENSITIVITY;
-        rig.pitch = (rig.pitch - motion.delta.y * LOOK_SENSITIVITY).clamp(-1.3, 0.9);
+        // The Compas may look straight up and down.
+        let (low, high) = if building { (-1.55, 1.55) } else { (-1.3, 0.9) };
+        rig.pitch = (rig.pitch - motion.delta.y * LOOK_SENSITIVITY).clamp(low, high);
+    }
+    // In build mode the wheel goes through the paints.
+    if building {
+        return;
     }
     let lines = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
@@ -309,6 +322,7 @@ fn animate(
 #[allow(clippy::type_complexity)]
 pub fn follow_camera(
     rig: Option<Res<CameraRig>>,
+    compas: Option<Res<crate::compas::Compas>>,
     deck: Res<Deck>,
     stations: Query<&Transform, (With<Station>, Without<MainCamera>, Without<Player>)>,
     players: Query<&Transform, (With<Player>, Without<MainCamera>)>,
@@ -323,6 +337,12 @@ pub fn follow_camera(
         return;
     };
     let look = Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
+    // In build mode, the view is the Compas's own.
+    if let Some(compas) = compas.filter(|c| c.active) {
+        camera.translation = station.translation + station.rotation * compas.at;
+        camera.rotation = station.rotation * look;
+        return;
+    }
     let target = player.translation + Vec3::Y * EYE;
     // Pulled in when a wall stands between the player and the camera.
     let back = look * Vec3::Z;
