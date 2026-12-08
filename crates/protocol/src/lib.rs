@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -45,8 +45,15 @@ pub enum ClientMessage {
     Moved { place: Place },
     /// A quest of the journal done, by its id.
     QuestDone { quest: String },
-    /// A voxel of the station changed, in build mode.
+    /// A voxel of the station or of a ship changed, in build mode.
     Edit { edit: VoxelEdit },
+    /// A new ship started in build mode: its piloting post (its core), placed there.
+    NewShip { place: ShipPlace },
+    /// Taking the controls of a ship (`Some`), or leaving them (`None`). The server answers
+    /// everyone with [`ServerMessage::Piloted`]: only then is the player at the controls.
+    Pilot { ship: Option<u64> },
+    /// Where the ship the player pilots is now, several times a second while it moves.
+    ShipMoved { ship: u64, place: ShipPlace },
 }
 
 /// A voxel of Everlasting Encounter changed: where (in voxels of its insides' grid, a quarter of a
@@ -56,6 +63,56 @@ pub enum ClientMessage {
 pub struct VoxelEdit {
     pub at: [i32; 3],
     pub voxel: u8,
+    /// The ship whose voxel it is (in the ship's own grid, its core at the origin); none for the
+    /// station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ship: Option<u64>,
+}
+
+/// Where a ship is: the centre of its core, in metres in the station's frame, and how it is
+/// turned there.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct ShipPlace {
+    pub position: [f32; 3],
+    pub rotation: Quat,
+}
+
+impl ShipPlace {
+    /// Numbers, not too far off, and a rotation that is one.
+    pub fn is_sane(&self) -> bool {
+        let numbers = self
+            .position
+            .iter()
+            .chain(&self.rotation)
+            .all(|v| v.is_finite());
+        let length = self.rotation.iter().map(|v| v * v).sum::<f32>().sqrt();
+        numbers
+            && self.position.iter().all(|v| v.abs() <= MAX_SHIP_DISTANCE)
+            && (length - 1.0).abs() < 0.01
+    }
+}
+
+/// How far from the station's origin a ship may fly, in metres, for now (the station's frame is
+/// kept in single precision: centimetres out there).
+pub const MAX_SHIP_DISTANCE: f32 = 100_000.0;
+
+/// How far from its core a ship's voxels may be, in voxels (a quarter of a metre: 64 m).
+pub const MAX_SHIP_REACH: i32 = 256;
+
+/// A ship: voxels in a grid of their own around its core (its piloting post, always at the
+/// origin and not among `voxels`), which anyone can fly (one at a time) and build on.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Ship {
+    pub id: u64,
+    pub name: String,
+    /// Who started it.
+    pub owner: String,
+    pub place: ShipPlace,
+    /// Its voxels, the core aside: where, and what (an index into the station's paints).
+    pub voxels: Vec<([i32; 3], u8)>,
+    /// Who is at its controls now.
+    #[serde(default)]
+    pub pilot: Option<String>,
 }
 
 /// Where a player stands aboard Everlasting Encounter: metres in the station's own frame (its deck at y = 0, its
@@ -73,7 +130,7 @@ pub enum ServerMessage {
     Welcome(Box<Welcome>),
     /// The handshake failed; the server closes the connection after it.
     Rejected { reason: String },
-    /// Someone else changed a voxel of the station.
+    /// Someone else changed a voxel of the station or of a ship.
     Edited { edit: VoxelEdit },
     /// Someone else is aboard: told for everyone already there just after the welcome, then for
     /// each who arrives. `presence` stands for this connection of theirs (one person may be
@@ -87,6 +144,14 @@ pub enum ServerMessage {
     Walked { presence: u64, place: Place },
     /// Someone else left.
     Left { presence: u64 },
+    /// A ship was started (sent to everyone, its builder too).
+    ShipAdded { ship: Box<Ship> },
+    /// A ship was taken apart to its core, and its core taken off.
+    ShipRemoved { ship: u64 },
+    /// Someone else's ship moved.
+    ShipMoved { ship: u64, place: ShipPlace },
+    /// Who is at a ship's controls now (sent to everyone).
+    Piloted { ship: u64, pilot: Option<String> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -114,6 +179,9 @@ pub struct Welcome {
     /// Every change made to the station's voxels so far, in order.
     #[serde(default)]
     pub station_edits: Vec<VoxelEdit>,
+    /// The ships built so far.
+    #[serde(default)]
+    pub ships: Vec<Ship>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

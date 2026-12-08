@@ -357,6 +357,19 @@ fn receive(
                         .push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::ShipAdded { .. }
+                | ServerMessage::ShipRemoved { .. }
+                | ServerMessage::ShipMoved { .. }
+                | ServerMessage::Piloted { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::ship::ShipNews>()
+                        .0
+                        .push(message);
+                });
+            }
             NetEvent::Message(ServerMessage::Transfer { galaxy_id, .. }) => {
                 // Linking galaxies comes later: for now a transfer is only reported.
                 warn!("the server asked for a transfer to galaxy {galaxy_id}, not supported yet");

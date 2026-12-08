@@ -57,6 +57,7 @@ pub struct Paint {
 pub type Voxel = u8;
 pub const AIR: Voxel = 0;
 
+#[derive(Clone)]
 pub struct Grid {
     /// Metres a side of a voxel.
     pub scale: f32,
@@ -90,6 +91,34 @@ impl Grid {
             chunks: HashMap::new(),
             region: REGION,
         }
+    }
+
+    /// An empty grid with the same size of voxel and the same paints, voxel (0, 0, 0) centred on
+    /// its origin: a ship's, from the station's.
+    pub fn empty_like(&self) -> Self {
+        Self {
+            scale: self.scale,
+            origin: Vec3::splat(-self.scale / 2.0),
+            palette: self.palette.clone(),
+            chunks: HashMap::new(),
+            region: REGION,
+        }
+    }
+
+    /// Every voxel that is not air, and where.
+    pub fn voxels(&self) -> impl Iterator<Item = (IVec3, Voxel)> + '_ {
+        self.chunks.iter().flat_map(|(key, chunk)| {
+            chunk.iter().enumerate().filter_map(move |(i, &v)| {
+                let i = i as i32;
+                let local = IVec3::new(i % CHUNK, (i / CHUNK) % CHUNK, i / (CHUNK * CHUNK));
+                (v != AIR).then_some((*key * CHUNK + local, v))
+            })
+        })
+    }
+
+    /// The voxel a point (metres, in the grid's frame) is in.
+    pub fn at_point(&self, p: Vec3) -> Voxel {
+        self.get(((p - self.origin) / self.scale).floor().as_ivec3())
     }
 
     /// Cut in regions of this many chunks a side.
@@ -241,6 +270,14 @@ impl Grid {
             let top = self.origin.y + (y + 1) as f32 * self.scale;
             (hit && top <= from + 1e-4).then_some(top)
         })
+    }
+
+    /// The paints of a finish, in order.
+    pub fn paints_of(&self, finish: Finish) -> Vec<Voxel> {
+        (1..self.palette.len())
+            .filter(|&i| self.palette[i].finish == finish)
+            .map(|i| i as Voxel)
+            .collect()
     }
 
     /// How many paints the grid has (air included).
@@ -736,6 +773,25 @@ mod tests {
                 assert!((b - a).cross(c - a).dot(normal) > 0.0);
             }
         }
+    }
+
+    #[test]
+    fn a_ship_grid_is_centred_on_its_core_and_lists_its_voxels() {
+        let mut station = Grid::new(0.25);
+        let stone = station.paint([0.5, 0.5, 0.5], Finish::Matte);
+        let mut ship = station.empty_like();
+        assert_eq!(ship.paint_count(), station.paint_count());
+        ship.set(IVec3::ZERO, stone);
+        ship.set(IVec3::new(-20, 3, 1), stone);
+        assert_eq!(ship.center(IVec3::ZERO), Vec3::ZERO);
+        assert_eq!(ship.at_point(Vec3::new(0.1, -0.1, 0.12)), stone);
+        assert_eq!(ship.at_point(Vec3::new(0.13, 0.0, 0.0)), AIR);
+        let mut all: Vec<_> = ship.voxels().collect();
+        all.sort_by_key(|(p, _)| p.x);
+        assert_eq!(
+            all,
+            vec![(IVec3::new(-20, 3, 1), stone), (IVec3::ZERO, stone)]
+        );
     }
 
     #[test]

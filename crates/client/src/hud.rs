@@ -119,7 +119,7 @@ fn frame_rate(
     }
 }
 
-const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   J journal   ·   F3 images/s";
+const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   F piloter (près d’un poste)   ·   J journal   ·   F3 images/s";
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (

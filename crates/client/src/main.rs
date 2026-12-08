@@ -12,6 +12,7 @@ mod menu;
 mod net;
 mod others;
 mod player;
+mod ship;
 mod sky;
 mod space;
 mod station;
@@ -173,6 +174,7 @@ fn main() {
             voxel::VoxelPlugin,
             compas::CompasPlugin,
             others::OthersPlugin,
+            ship::ShipPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

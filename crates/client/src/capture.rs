@@ -7,6 +7,10 @@
 //! - `sky`: the view tilted up, at the night sky over the deck.
 //! - `journal`: the journal open.
 //! - `build`: build mode, the Compas over the promenade, a small column of gold set before it.
+//! - `ship`: a small ship started with the Compas on the first pad and built voxel by voxel, then
+//!   seen from the deck.
+//! - `ship-fly`: the same ship, its controls taken: it rises, flies out of the spaceport's mouth
+//!   and on at full thrust; the picture from behind it, its place and speed printed.
 //! - `board`: the player walks (runs) the guided way from the arrival point to the ship; how long
 //!   it took and whether the quest was done are printed. The picture is taken at the ship.
 
@@ -25,6 +29,25 @@ pub struct Capture(pub Option<String>);
 pub struct CaptureScenario {
     pub name: Option<String>,
     pub step: u32,
+}
+
+type ShipsInScene<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static crate::ship::Ship,
+        &'static mut crate::voxel::VoxelBody,
+        &'static Transform,
+    ),
+    (Without<Player>, Without<crate::station::Insides>),
+>;
+
+/// What a scenario needs of the ships: the connection, the controls, the sticks.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Pilot<'w> {
+    connection: Option<Res<'w, crate::net::Connection>>,
+    helm: Option<ResMut<'w, crate::ship::Helm>>,
+    sticks: ResMut<'w, crate::ship::HelmInput>,
 }
 
 pub struct CapturePlugin;
@@ -82,6 +105,63 @@ fn capture(
         );
 }
 
+/// A small ship, as a player would set it voxel by voxel around its core: a fuselage tapering to
+/// the nose (-z), swept wings, a canopy, engines glowing at the tail. Its voxels and paints.
+pub fn little_ship(grid: &crate::voxel::Grid) -> Vec<(IVec3, crate::voxel::Voxel)> {
+    use crate::voxel::Finish;
+    let pick = |finish: Finish, k: usize| {
+        let paints = grid.paints_of(finish);
+        paints.get(k).or(paints.last()).copied().unwrap_or(1)
+    };
+    let (hull, trim, glass, light) = (
+        pick(Finish::Polished, 0),
+        pick(Finish::Metal, 0),
+        pick(Finish::Glass, 0),
+        pick(Finish::Glow, 0),
+    );
+    let mut voxels = Vec::new();
+    for z in -14..=10 {
+        // Wide at the back, a point at the nose.
+        let t = (z + 14) as f32 / 24.0;
+        let (w, h) = (1.0 + 3.0 * t.sqrt(), 0.8 + 1.8 * t.sqrt());
+        for y in -3i32..=3 {
+            for x in -4i32..=4 {
+                let (fx, fy) = (x as f32 / w, y as f32 / h);
+                if fx * fx + fy * fy > 1.0 || (x, y, z) == (0, 0, 0) {
+                    continue;
+                }
+                let paint = if y >= 1 && (-8..=-2).contains(&z) {
+                    glass
+                } else if z == 10 && y.abs() <= 1 && x.abs() >= 1 {
+                    light
+                } else if y == 0 && x.abs() as f32 >= w - 1.0 {
+                    trim
+                } else {
+                    hull
+                };
+                voxels.push((IVec3::new(x, y, z), paint));
+            }
+        }
+    }
+    // Swept wings, gilded at their tips.
+    for z in 0..=9 {
+        let span = 4 + (z * 4) / 3;
+        for x in 4..=span {
+            for side in [-1, 1] {
+                let paint = if x >= span - 1 { trim } else { hull };
+                voxels.push((IVec3::new(x * side, -1, z), paint));
+            }
+        }
+    }
+    // A fin.
+    for z in 5..=10 {
+        for y in 3..=(3 + (z - 5) / 2 + 1) {
+            voxels.push((IVec3::new(0, y, z), trim));
+        }
+    }
+    voxels
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scenario(
     time: Res<Time>,
@@ -94,8 +174,10 @@ fn scenario(
     mut players: Query<(&mut Player, &mut Transform)>,
     compas: Option<ResMut<crate::compas::Compas>>,
     mut insides: Query<&mut crate::voxel::VoxelBody, With<crate::station::Insides>>,
+    mut ships: ShipsInScene,
     mut route: Local<Vec<Vec3>>,
     mut started: Local<f64>,
+    mut pilot: Pilot,
 ) {
     let elapsed = time.elapsed_secs_f64() - session.started;
     let (Some(mut rig), Some(mut autopilot), Some(mut journal), Ok((mut player, mut transform))) =
@@ -149,6 +231,74 @@ fn scenario(
                 }
             }
             wanted.step = 1;
+        }
+        (Some("ship" | "ship-fly"), 0) if elapsed > 1.0 => {
+            // On the first pad, a step up off the deck: the ship rests on its lowest voxels.
+            transform.translation = Vec3::new(10.0, 0.0, -141.0);
+            player.heading = 0.5;
+            rig.yaw = 0.45;
+            rig.pitch = -0.3;
+            rig.distance = 3.5;
+            if let Some(connection) = &pilot.connection {
+                connection.send(mmo_protocol::ClientMessage::NewShip {
+                    place: crate::ship::place_of(&Transform::from_xyz(6.125, 0.875, -150.125)),
+                });
+            }
+            wanted.step = 1;
+        }
+        (Some(name @ ("ship" | "ship-fly")), 1) => {
+            let fly = name == "ship-fly";
+            let Some((ship, mut body, _)) =
+                ships.iter_mut().find(|(s, _, _)| s.owner == session.name)
+            else {
+                return;
+            };
+            let id = ship.id;
+            for (at, voxel) in little_ship(&body.grid) {
+                body.set(at, voxel);
+                if let Some(connection) = &pilot.connection {
+                    connection.send(mmo_protocol::ClientMessage::Edit {
+                        edit: mmo_protocol::VoxelEdit {
+                            at: at.to_array(),
+                            voxel,
+                            ship: Some(id),
+                        },
+                    });
+                }
+            }
+            if fly && let (Some(connection), Some(helm)) = (&pilot.connection, pilot.helm.as_mut())
+            {
+                helm.ask(connection, id);
+            }
+            *started = elapsed;
+            wanted.step = 2;
+        }
+        (Some("ship-fly"), 2) => {
+            let Some(helm) = pilot.helm.as_ref() else {
+                return;
+            };
+            if helm.ship.is_none() {
+                return;
+            }
+            // Up off the pad, out through the mouth, then on at full thrust, banking.
+            let t = elapsed - *started;
+            pilot.sticks.0 = Some(if t < 2.5 {
+                (Vec3::Y, Vec3::ZERO, false)
+            } else if t < 7.0 {
+                (Vec3::NEG_Z, Vec3::ZERO, false)
+            } else {
+                (Vec3::NEG_Z, Vec3::new(0.05, 0.08, 0.25), true)
+            });
+            if let Some((_, _, at)) = ships.iter().find(|(s, _, _)| s.owner == session.name)
+                && elapsed > after(&wanted) - 0.1
+            {
+                println!(
+                    "ship-fly: at {:.0?} in the station's frame, {:.0} m/s",
+                    at.translation,
+                    helm.speed()
+                );
+                wanted.step = 3;
+            }
         }
         (Some("journal"), 0) if elapsed > 1.0 => {
             journal.open = true;

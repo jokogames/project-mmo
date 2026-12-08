@@ -4,12 +4,16 @@
 //! against it. B again and the Compas is back in its holder.
 //!
 //! Stations and ships are only changed by players this way. Each change is sent to the server,
-//! kept there and passed on to everyone aboard ([`RemoteEdits`]).
+//! kept there and passed on to everyone aboard ([`RemoteEdits`]). The Compas aims at whatever is
+//! nearest, the station or a ship, and changes that. N starts a new ship: its piloting post,
+//! where the place box is, turned the way the Compas looks ([`crate::ship`]).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::{ClientMessage, VoxelEdit};
+
+use crate::ship::{Ship, ShipGrid, place_of, within_reach};
 
 use crate::avatar::{COMPAS_DOCK, DockedCompas, HIP};
 use crate::net::Connection;
@@ -43,7 +47,16 @@ impl Plugin for CompasPlugin {
             )
             .add_systems(
                 Update,
-                (toggle, fly, aim, act, apply_remote, show_hud, show_cursor)
+                (
+                    toggle,
+                    fly,
+                    aim,
+                    act,
+                    new_ship,
+                    apply_remote,
+                    show_hud,
+                    show_cursor,
+                )
                     .chain()
                     .run_if(in_state(Screen::Playing)),
             );
@@ -58,11 +71,35 @@ pub struct Compas {
     pub at: Vec3,
     /// The paint it sets.
     paint: Voxel,
-    /// The voxel aimed at and the face of it the aim meets.
-    target: Option<(IVec3, IVec3)>,
-    /// The changes made, to undo them: where, and what was there.
-    undo: Vec<(IVec3, Voxel)>,
+    /// What is aimed at.
+    target: Option<Aim>,
+    /// The changes made, to undo them: to which body, where, and what was there.
+    undo: Vec<(Entity, Option<u64>, IVec3, Voxel)>,
 }
+
+/// A voxel aimed at: of which body (the station's insides, or a ship by id), which voxel, and
+/// the face of it the aim meets.
+#[derive(Clone, Copy, Debug)]
+struct Aim {
+    body: Entity,
+    ship: Option<u64>,
+    cell: IVec3,
+    normal: IVec3,
+}
+
+/// The bodies the Compas changes: the station's insides and the ships, where they are (in the
+/// station's frame).
+type Bodies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut VoxelBody,
+        &'static Transform,
+        Option<&'static Ship>,
+    ),
+    Or<(With<Insides>, With<Ship>)>,
+>;
 
 impl Compas {
     /// Out of the holder, at once, there (for the capture scenarios).
@@ -101,8 +138,9 @@ fn toggle(
     mut compas: ResMut<Compas>,
     players: Query<(&Player, &Transform)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
+    helm: Option<Res<crate::ship::Helm>>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyB) {
+    if !keys.just_pressed(KeyCode::KeyB) || helm.is_some_and(|h| h.ship.is_some()) {
         return;
     }
     let Ok((player, body)) = players.single() else {
@@ -170,21 +208,37 @@ fn fly(
     compas.at = at;
 }
 
-/// What the Compas aims at: straight ahead of it.
-fn aim(rig: Res<CameraRig>, mut compas: ResMut<Compas>, bodies: Query<&VoxelBody, With<Insides>>) {
+/// What the Compas aims at: straight ahead of it, the nearest voxel of the station or a ship.
+fn aim(rig: Res<CameraRig>, mut compas: ResMut<Compas>, bodies: Bodies) {
     if !compas.active {
         return;
     }
-    let Ok(body) = bodies.single() else {
-        return;
-    };
-    compas.target = body
-        .grid
-        .raycast(compas.at, look_of(&rig) * Vec3::NEG_Z, REACH);
+    let look = look_of(&rig) * Vec3::NEG_Z;
+    let from = compas.at;
+    compas.target = bodies
+        .iter()
+        .filter_map(|(entity, body, at, ship)| {
+            let inverse = at.compute_affine().inverse();
+            let local = inverse.transform_point3(from);
+            let (cell, normal) =
+                body.grid
+                    .raycast(local, inverse.transform_vector3(look), REACH)?;
+            let distance = body.grid.center(cell).distance(local);
+            let aim = Aim {
+                body: entity,
+                ship: ship.map(|s| s.id),
+                cell,
+                normal,
+            };
+            Some((aim, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(aim, _)| aim);
 }
 
 /// Left click takes the voxel aimed at off, right click sets one against it, the middle button
-/// takes its paint, the wheel goes through the paints, Backspace undoes.
+/// takes its paint, the wheel goes through the paints, Backspace undoes. A ship's core is taken
+/// off only when nothing else of it is left: the ship is gone then.
 #[allow(clippy::too_many_arguments)]
 fn act(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -192,8 +246,9 @@ fn act(
     scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&CursorOptions, With<PrimaryWindow>>,
     connection: Option<Res<Connection>>,
+    ships: Option<Res<ShipGrid>>,
     mut compas: ResMut<Compas>,
-    mut bodies: Query<&mut VoxelBody, With<Insides>>,
+    mut bodies: Bodies,
     mut was_held: Local<bool>,
 ) {
     let held = windows
@@ -205,10 +260,15 @@ fn act(
     if !compas.active {
         return;
     }
-    let Ok(mut body) = bodies.single_mut() else {
-        return;
+    // The station's paints: a ship's core's is not among them.
+    let paints = match &ships {
+        Some(ships) => ships.core as i32,
+        None => bodies
+            .iter()
+            .find(|(_, _, _, ship)| ship.is_none())
+            .map_or(1, |(_, b, _, _)| b.grid.paint_count() as i32),
     };
-    let count = body.grid.paint_count() as i32 - 1;
+    let count = paints - 1;
     let lines = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
@@ -220,57 +280,131 @@ fn act(
     if !ready {
         return;
     }
-    let mut change = |compas: &mut Compas, at: IVec3, voxel: Voxel, undoing: bool| {
-        let before = body.grid.get(at);
-        if before == voxel {
-            return;
-        }
-        body.set(at, voxel);
-        if !undoing {
-            compas.undo.push((at, before));
-            if compas.undo.len() > UNDO {
-                compas.undo.remove(0);
-            }
-        }
+    let send = |at: IVec3, voxel: Voxel, ship: Option<u64>| {
         if let Some(connection) = &connection {
             connection.send(ClientMessage::Edit {
                 edit: VoxelEdit {
                     at: at.to_array(),
                     voxel,
+                    ship,
                 },
             });
         }
     };
+    let mut change = |compas: &mut Compas,
+                      body: Entity,
+                      ship: Option<u64>,
+                      at: IVec3,
+                      voxel: Voxel,
+                      undoing: bool| {
+        let Ok((_, mut target, _, _)) = bodies.get_mut(body) else {
+            return;
+        };
+        let before = target.grid.get(at);
+        if before == voxel {
+            return;
+        }
+        if ship.is_some() {
+            // The core: only the last of a ship, and taken off by the server.
+            if at == IVec3::ZERO {
+                if voxel == AIR && target.grid.voxels().nth(1).is_none() {
+                    send(at, voxel, ship);
+                }
+                return;
+            }
+            if !within_reach(at) {
+                return;
+            }
+        }
+        target.set(at, voxel);
+        if !undoing {
+            compas.undo.push((body, ship, at, before));
+            if compas.undo.len() > UNDO {
+                compas.undo.remove(0);
+            }
+        }
+        send(at, voxel, ship);
+    };
     if keys.just_pressed(KeyCode::Backspace)
-        && let Some((at, voxel)) = compas.undo.pop()
+        && let Some((body, ship, at, voxel)) = compas.undo.pop()
     {
-        change(&mut compas, at, voxel, true);
+        change(&mut compas, body, ship, at, voxel, true);
     }
-    let Some((cell, normal)) = compas.target else {
+    let Some(aim) = compas.target else {
         return;
     };
     if buttons.just_pressed(MouseButton::Left) {
-        change(&mut compas, cell, AIR, false);
-    } else if buttons.just_pressed(MouseButton::Right) && normal != IVec3::ZERO {
+        change(&mut compas, aim.body, aim.ship, aim.cell, AIR, false);
+    } else if buttons.just_pressed(MouseButton::Right) && aim.normal != IVec3::ZERO {
         let paint = compas.paint;
-        change(&mut compas, cell + normal, paint, false);
+        change(
+            &mut compas,
+            aim.body,
+            aim.ship,
+            aim.cell + aim.normal,
+            paint,
+            false,
+        );
     }
-    if buttons.just_pressed(MouseButton::Middle) {
-        let paint = body.grid.get(cell);
-        if paint != AIR {
+    if buttons.just_pressed(MouseButton::Middle)
+        && let Ok((_, body, _, _)) = bodies.get(aim.body)
+    {
+        let paint = body.grid.get(aim.cell);
+        if paint != AIR && (paint as i32) < paints {
             compas.paint = paint;
         }
     }
 }
 
+/// N: a new ship, its core where the place box is (or just ahead when nothing is aimed at), its
+/// nose the way the Compas looks, by quarter turns, so its voxels line up with the station's.
+fn new_ship(
+    keys: Res<ButtonInput<KeyCode>>,
+    rig: Res<CameraRig>,
+    connection: Option<Res<Connection>>,
+    compas: Res<Compas>,
+    bodies: Bodies,
+) {
+    if !compas.active || !keys.just_pressed(KeyCode::KeyN) {
+        return;
+    }
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let turn = Quat::from_rotation_y((rig.yaw / quarter).round() * quarter);
+    let ahead = compas.at + look_of(&rig) * Vec3::NEG_Z * 2.0;
+    let at = compas
+        .target
+        .filter(|aim| aim.normal != IVec3::ZERO)
+        .and_then(|aim| {
+            let (_, body, at, _) = bodies.get(aim.body).ok()?;
+            Some(at.transform_point(body.grid.center(aim.cell + aim.normal)))
+        })
+        .unwrap_or(ahead);
+    if let Some(connection) = &connection {
+        connection.send(ClientMessage::NewShip {
+            place: place_of(&Transform::from_translation(at).with_rotation(turn)),
+        });
+    }
+}
+
 /// Others' changes, as the server passes them on.
-fn apply_remote(mut remote: ResMut<RemoteEdits>, mut bodies: Query<&mut VoxelBody, With<Insides>>) {
-    let Ok(mut body) = bodies.single_mut() else {
+pub fn apply_remote(
+    mut remote: ResMut<RemoteEdits>,
+    ships: Option<Res<ShipGrid>>,
+    mut bodies: Bodies,
+) {
+    let Some(ships) = ships else {
         return;
     };
     for edit in remote.0.drain(..) {
-        if (edit.voxel as usize) < body.grid.paint_count() {
-            body.set(IVec3::from_array(edit.at), edit.voxel);
+        let at = IVec3::from_array(edit.at);
+        if edit.voxel >= ships.core || (edit.ship.is_some() && at == IVec3::ZERO) {
+            continue;
+        }
+        if let Some((_, mut body, _, _)) = bodies
+            .iter_mut()
+            .find(|(_, _, _, ship)| ship.map(|s| s.id) == edit.ship)
+        {
+            body.set(at, edit.voxel);
         }
     }
 }
@@ -322,7 +456,14 @@ fn spawn_cursor(
 #[allow(clippy::type_complexity)]
 fn show_cursor(
     compas: Res<Compas>,
-    bodies: Query<&VoxelBody, With<Insides>>,
+    bodies: Query<
+        (&VoxelBody, &Transform),
+        (
+            Or<(With<Insides>, With<Ship>)>,
+            Without<AimBox>,
+            Without<PlaceBox>,
+        ),
+    >,
     mut aims: Query<(&mut Transform, &mut Visibility), (With<AimBox>, Without<PlaceBox>)>,
     mut places: Query<
         (
@@ -334,22 +475,27 @@ fn show_cursor(
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let (Ok(body), Ok((mut aim, mut aim_seen)), Ok((mut place, mut place_seen, material))) =
-        (bodies.single(), aims.single_mut(), places.single_mut())
+    let (Ok((mut aim, mut aim_seen)), Ok((mut place, mut place_seen, material))) =
+        (aims.single_mut(), places.single_mut())
     else {
         return;
     };
-    let target = compas.target.filter(|_| compas.active);
-    let grid = &body.grid;
-    let center = |c: IVec3| grid.origin + (c.as_vec3() + 0.5) * grid.scale;
+    let target = compas
+        .target
+        .filter(|_| compas.active)
+        .and_then(|t| Some((t, bodies.get(t.body).ok()?)));
     match target {
-        Some((cell, normal)) => {
-            *aim = Transform::from_translation(center(cell))
-                .with_scale(Vec3::splat(grid.scale * 1.06));
+        Some((Aim { cell, normal, .. }, (body, at))) => {
+            let grid = &body.grid;
+            let boxed = |c: IVec3, size: f32| Transform {
+                translation: at.transform_point(grid.center(c)),
+                rotation: at.rotation,
+                scale: Vec3::splat(grid.scale * size),
+            };
+            *aim = boxed(cell, 1.06);
             aim_seen.set_if_neq(Visibility::Inherited);
             if normal != IVec3::ZERO {
-                *place = Transform::from_translation(center(cell + normal))
-                    .with_scale(Vec3::splat(grid.scale * 0.9));
+                *place = boxed(cell + normal, 0.9);
                 place_seen.set_if_neq(Visibility::Inherited);
                 let [r, g, b, _] = grid.color(compas.paint);
                 if let Some(mut m) = materials.get_mut(&material.0) {
@@ -438,6 +584,10 @@ fn spawn_hud(mut commands: Commands) {
             ),
             text(
                 "ZQSD voler   ·   Espace monter   ·   Ctrl ou C descendre   ·   Maj vite   ·   B ranger le Compas",
+                12.0,
+            ),
+            text(
+                "N   nouveau vaisseau : son poste de pilotage, là où vise le Compas   ·   à pied, F près du poste pour le piloter",
                 12.0,
             ),
         ],

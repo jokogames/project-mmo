@@ -126,4 +126,16 @@ they stand, then who comes, where each walks and who goes (protocol 7: `Joined`,
 move, and draws everyone else with the same figure, gliding between the places it is told and
 swinging its limbs as it walks or runs, their name over their head within 40 m (`others.rs`).
 
-Next: ships built in build mode and flown; the project's name (probably "Big Rip").
+Then: ships built and flown (protocol 8). In build mode N sets a ship's piloting post (its core,
+a block of cyan light) where the Compas aims; the ship is a voxel grid of its own around it,
+built like the station (the Compas aims at whichever is nearest). On foot F near the core takes
+the controls (one pilot at a time, decided by the server); F again leaves them, the player set on
+the ship's top, over the deck only. In flight: ZQSD thrust, Space and C up and down, the mouse
+for heading and pitch, A and E roll, Shift full thrust (30 and 400 m/s, cheated), flight assist
+stopping it when nothing is pushed; it stops on the station's voxels (not yet on other ships nor
+on the giant station outside, which is only drawn), and players walk on ships. The server keeps
+every ship, its voxels and place, and passes them on (`ship.rs`, capture scenarios `ship` and
+`ship-fly`).
+
+Next: ships colliding with each other and with the outside; the
+project's name (probably "Big Rip").

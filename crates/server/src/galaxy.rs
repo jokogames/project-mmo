@@ -1,14 +1,17 @@
-//! The galaxy's state: its clock, and the players who have come aboard: where each stands on
-//! Everlasting Encounter and which quests they have done.
+//! The galaxy's state: its clock, the players who have come aboard (where each stands on
+//! Everlasting Encounter and which quests they have done), the station's changed voxels, and the
+//! ships built.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::sol::sol;
-use mmo_protocol::{GalaxyInfo, Place, ServerMessage, VoxelEdit, Welcome};
+use mmo_protocol::{
+    GalaxyInfo, MAX_SHIP_REACH, Place, ServerMessage, Ship, ShipPlace, VoxelEdit, Welcome,
+};
 use serde::{Deserialize, Serialize};
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
@@ -24,6 +27,30 @@ const MAX_QUESTS: usize = 256;
 const MAX_EDIT_REACH: i32 = 8_000;
 const MAX_PAINT: u8 = 63;
 const MAX_EDITS: usize = 1_000_000;
+
+/// Ships in the galaxy at most, ships a player may have started, and voxels a ship may have.
+const MAX_SHIPS: usize = 1_000;
+const MAX_SHIPS_EACH: usize = 16;
+const MAX_SHIP_VOXELS: usize = 200_000;
+
+/// A ship as it is kept.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct ShipRecord {
+    name: String,
+    owner: String,
+    place: ShipPlace,
+    /// Its voxels but its core, by where they are.
+    voxels: BTreeMap<[i32; 3], u8>,
+}
+
+/// What a change to a ship's voxel did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ShipEdit {
+    Refused,
+    Taken,
+    /// Its core taken off, the last of it: the ship is gone.
+    Removed,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PlayerRecord {
@@ -47,6 +74,19 @@ struct Saved {
     /// The station's changed voxels.
     #[serde(default)]
     station_edits: Vec<VoxelEdit>,
+    #[serde(default)]
+    ships: BTreeMap<u64, SavedShip>,
+    #[serde(default)]
+    next_ship: u64,
+}
+
+/// A ship on disk: its voxels as a list (JSON keys are strings only).
+#[derive(Serialize, Deserialize, Debug)]
+struct SavedShip {
+    name: String,
+    owner: String,
+    place: ShipPlace,
+    voxels: Vec<([i32; 3], u8)>,
 }
 
 pub struct Galaxy {
@@ -59,6 +99,10 @@ pub struct Galaxy {
     /// Who is aboard now, by connection: their name and where they stand.
     present: BTreeMap<u64, (String, Option<Place>)>,
     next_presence: u64,
+    ships: BTreeMap<u64, ShipRecord>,
+    next_ship: u64,
+    /// Who is at each ship's controls: not kept, everyone leaves them on going.
+    pilots: HashMap<u64, String>,
     dirty: bool,
 }
 
@@ -89,6 +133,21 @@ impl Galaxy {
                             .collect(),
                         present: BTreeMap::new(),
                         next_presence: 1,
+                        ships: saved
+                            .ships
+                            .into_iter()
+                            .map(|(id, ship)| {
+                                let record = ShipRecord {
+                                    name: ship.name,
+                                    owner: ship.owner,
+                                    place: ship.place,
+                                    voxels: ship.voxels.into_iter().collect(),
+                                };
+                                (id, record)
+                            })
+                            .collect(),
+                        next_ship: saved.next_ship,
+                        pilots: HashMap::new(),
                         dirty: false,
                     });
                 }
@@ -111,6 +170,9 @@ impl Galaxy {
             station_edits: BTreeMap::new(),
             present: BTreeMap::new(),
             next_presence: 1,
+            ships: BTreeMap::new(),
+            next_ship: 1,
+            pilots: HashMap::new(),
             dirty: true,
         })
     }
@@ -146,6 +208,7 @@ impl Galaxy {
             quests_done: record.quests_done.clone(),
             players: self.players.len() as u64,
             station_edits: self.edits(),
+            ships: self.ships.keys().filter_map(|&id| self.ship(id)).collect(),
         }
     }
 
@@ -176,12 +239,19 @@ impl Galaxy {
     fn edits(&self) -> Vec<VoxelEdit> {
         self.station_edits
             .iter()
-            .map(|(&at, &voxel)| VoxelEdit { at, voxel })
+            .map(|(&at, &voxel)| VoxelEdit {
+                at,
+                voxel,
+                ship: None,
+            })
             .collect()
     }
 
     /// A voxel of the station changed. Whether it was taken (nonsense and too many are not).
     pub fn edit(&mut self, edit: VoxelEdit) -> bool {
+        if edit.ship.is_some() {
+            return false;
+        }
         let sane = edit.at.iter().all(|c| c.abs() <= MAX_EDIT_REACH) && edit.voxel <= MAX_PAINT;
         let room =
             self.station_edits.len() < MAX_EDITS || self.station_edits.contains_key(&edit.at);
@@ -189,6 +259,120 @@ impl Galaxy {
             return false;
         }
         self.station_edits.insert(edit.at, edit.voxel);
+        self.dirty = true;
+        true
+    }
+
+    /// A ship as it is sent.
+    pub fn ship(&self, id: u64) -> Option<Ship> {
+        let record = self.ships.get(&id)?;
+        Some(Ship {
+            id,
+            name: record.name.clone(),
+            owner: record.owner.clone(),
+            place: record.place,
+            voxels: record.voxels.iter().map(|(&at, &v)| (at, v)).collect(),
+            pilot: self.pilots.get(&id).cloned(),
+        })
+    }
+
+    /// A player starts a ship, its core there. Its id, unless they have too many already or the
+    /// place is nonsense.
+    pub fn new_ship(&mut self, owner: &str, place: ShipPlace) -> Option<u64> {
+        let theirs = self.ships.values().filter(|s| s.owner == owner).count();
+        if !place.is_sane() || theirs >= MAX_SHIPS_EACH || self.ships.len() >= MAX_SHIPS {
+            return None;
+        }
+        let id = self.next_ship.max(1);
+        self.next_ship = id + 1;
+        let number = self.ships.values().filter(|s| s.owner == owner).count() + 1;
+        self.ships.insert(
+            id,
+            ShipRecord {
+                name: format!("Vaisseau {number} de {owner}"),
+                owner: owner.to_string(),
+                place,
+                voxels: BTreeMap::new(),
+            },
+        );
+        self.dirty = true;
+        Some(id)
+    }
+
+    /// A voxel of a ship changed. Its core (at the origin) cannot be changed, but taken off when
+    /// nothing else is left and nobody pilots it: the ship is gone then.
+    pub fn edit_ship(&mut self, edit: VoxelEdit) -> ShipEdit {
+        let Some(id) = edit.ship else {
+            return ShipEdit::Refused;
+        };
+        let piloted = self.pilots.contains_key(&id);
+        let Some(ship) = self.ships.get_mut(&id) else {
+            return ShipEdit::Refused;
+        };
+        if edit.at == [0, 0, 0] {
+            if edit.voxel == 0 && ship.voxels.is_empty() && !piloted {
+                self.ships.remove(&id);
+                self.dirty = true;
+                return ShipEdit::Removed;
+            }
+            return ShipEdit::Refused;
+        }
+        let sane = edit.at.iter().all(|c| c.abs() <= MAX_SHIP_REACH) && edit.voxel <= MAX_PAINT;
+        let room = ship.voxels.len() < MAX_SHIP_VOXELS || ship.voxels.contains_key(&edit.at);
+        if !(sane && room) {
+            return ShipEdit::Refused;
+        }
+        if edit.voxel == 0 {
+            ship.voxels.remove(&edit.at);
+        } else {
+            ship.voxels.insert(edit.at, edit.voxel);
+        }
+        self.dirty = true;
+        ShipEdit::Taken
+    }
+
+    /// A player asks for a ship's controls (or to leave whichever they hold, with `None`). The
+    /// ships whose pilot changed, and who pilots each now.
+    pub fn pilot(&mut self, name: &str, ship: Option<u64>) -> Vec<(u64, Option<String>)> {
+        let mut changed = Vec::new();
+        if let Some(id) = ship {
+            let free = self.pilots.get(&id).is_none_or(|p| p == name);
+            if !self.ships.contains_key(&id) || !free {
+                return self
+                    .ships
+                    .contains_key(&id)
+                    .then(|| (id, self.pilots.get(&id).cloned()))
+                    .into_iter()
+                    .collect();
+            }
+        }
+        // One ship at a time: whatever they held, they leave.
+        let held: Vec<u64> = self
+            .pilots
+            .iter()
+            .filter(|(id, p)| *p == name && Some(**id) != ship)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in held {
+            self.pilots.remove(&id);
+            changed.push((id, None));
+        }
+        if let Some(id) = ship {
+            self.pilots.insert(id, name.to_string());
+            changed.push((id, Some(name.to_string())));
+        }
+        changed
+    }
+
+    /// A ship moved: taken only from its pilot, and only to a sane place.
+    pub fn ship_moved(&mut self, name: &str, id: u64, place: ShipPlace) -> bool {
+        if self.pilots.get(&id).is_none_or(|p| p != name) || !place.is_sane() {
+            return false;
+        }
+        let Some(ship) = self.ships.get_mut(&id) else {
+            return false;
+        };
+        ship.place = place;
         self.dirty = true;
         true
     }
@@ -236,6 +420,20 @@ impl Galaxy {
             epoch: self.epoch,
             players: self.players.clone(),
             station_edits: self.edits(),
+            ships: self
+                .ships
+                .iter()
+                .map(|(&id, ship)| {
+                    let saved = SavedShip {
+                        name: ship.name.clone(),
+                        owner: ship.owner.clone(),
+                        place: ship.place,
+                        voxels: ship.voxels.iter().map(|(&at, &v)| (at, v)).collect(),
+                    };
+                    (id, saved)
+                })
+                .collect(),
+            next_ship: self.next_ship,
         };
         // Written aside, then moved over the old file: a crash mid-write loses nothing.
         let temporary = self.path.with_extension("json.tmp");
@@ -342,19 +540,23 @@ mod tests {
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
         assert!(galaxy.edit(VoxelEdit {
             at: [1, 2, 3],
-            voxel: 7
+            voxel: 7,
+            ship: None,
         }));
         assert!(galaxy.edit(VoxelEdit {
             at: [1, 2, 3],
-            voxel: 0
+            voxel: 0,
+            ship: None,
         }));
         assert!(!galaxy.edit(VoxelEdit {
             at: [1, 2, 9_000_000],
-            voxel: 7
+            voxel: 7,
+            ship: None,
         }));
         assert!(!galaxy.edit(VoxelEdit {
             at: [0, 0, 0],
-            voxel: 200
+            voxel: 200,
+            ship: None,
         }));
         galaxy.save().unwrap();
         let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
@@ -363,9 +565,121 @@ mod tests {
             welcome.station_edits,
             vec![VoxelEdit {
                 at: [1, 2, 3],
-                voxel: 0
+                voxel: 0,
+                ship: None,
             }]
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn place(x: f32) -> ShipPlace {
+        ShipPlace {
+            position: [x, 0.125, -150.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    fn ship_edit(ship: u64, at: [i32; 3], voxel: u8) -> VoxelEdit {
+        VoxelEdit {
+            at,
+            voxel,
+            ship: Some(ship),
+        }
+    }
+
+    #[test]
+    fn ships_are_built_kept_and_taken_apart() {
+        let dir = temp("ships-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let id = galaxy.new_ship("Alpha", place(6.0)).unwrap();
+        assert!(galaxy.new_ship("Alpha", place(f32::NAN)).is_none());
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(id, [0, 0, 1], 7)),
+            ShipEdit::Taken
+        );
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(id, [0, 0, 2], 7)),
+            ShipEdit::Taken
+        );
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(id, [0, 0, 999], 7)),
+            ShipEdit::Refused
+        );
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(99, [0, 0, 1], 7)),
+            ShipEdit::Refused
+        );
+        // The core stays while anything else is left.
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(id, [0, 0, 0], 0)),
+            ShipEdit::Refused
+        );
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(id, [0, 0, 2], 0)),
+            ShipEdit::Taken
+        );
+        // A station edit is not a ship's, nor the other way.
+        assert!(!galaxy.edit(ship_edit(id, [0, 0, 3], 7)));
+        galaxy.save().unwrap();
+
+        let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let welcome = again.arrive("Beta");
+        assert_eq!(welcome.ships.len(), 1);
+        let ship = &welcome.ships[0];
+        assert_eq!((ship.id, ship.owner.as_str()), (id, "Alpha"));
+        assert_eq!(ship.name, "Vaisseau 1 de Alpha");
+        assert_eq!(ship.voxels, vec![([0, 0, 1], 7)]);
+        assert_eq!(ship.place, place(6.0));
+        // A second ship gets an id of its own, even after a restart.
+        let other = again.new_ship("Beta", place(-34.0)).unwrap();
+        assert_ne!(other, id);
+        // Taken apart: the last voxel, then the core.
+        assert_eq!(
+            again.edit_ship(ship_edit(id, [0, 0, 1], 0)),
+            ShipEdit::Taken
+        );
+        assert_eq!(
+            again.edit_ship(ship_edit(id, [0, 0, 0], 0)),
+            ShipEdit::Removed
+        );
+        assert!(again.ship(id).is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn one_pilot_at_a_time_and_only_they_move_it() {
+        let dir = temp("pilot-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let a = galaxy.new_ship("Alpha", place(6.0)).unwrap();
+        let b = galaxy.new_ship("Alpha", place(-34.0)).unwrap();
+        assert_eq!(
+            galaxy.pilot("Alpha", Some(a)),
+            vec![(a, Some("Alpha".to_string()))]
+        );
+        // Taken: Beta is told who has it, and gets nothing.
+        assert_eq!(
+            galaxy.pilot("Beta", Some(a)),
+            vec![(a, Some("Alpha".to_string()))]
+        );
+        assert!(!galaxy.ship_moved("Beta", a, place(10.0)));
+        assert!(galaxy.ship_moved("Alpha", a, place(10.0)));
+        assert!(!galaxy.ship_moved("Alpha", a, place(1.0e9)));
+        assert_eq!(galaxy.ship(a).unwrap().place, place(10.0));
+        // Piloted, it cannot be taken apart.
+        assert_eq!(
+            galaxy.edit_ship(ship_edit(a, [0, 0, 0], 0)),
+            ShipEdit::Refused
+        );
+        // Into another ship: the first is left.
+        assert_eq!(
+            galaxy.pilot("Alpha", Some(b)),
+            vec![(a, None), (b, Some("Alpha".to_string()))]
+        );
+        assert_eq!(galaxy.pilot("Alpha", None), vec![(b, None)]);
+        assert_eq!(
+            galaxy.pilot("Beta", Some(a)),
+            vec![(a, Some("Beta".to_string()))]
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 }

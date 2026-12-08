@@ -26,7 +26,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, broadcast};
 use tokio_tungstenite::tungstenite::Message;
 
-use galaxy::Galaxy;
+use galaxy::{Galaxy, ShipEdit};
+
+/// News from no connection: told to everyone, whoever caused it (presences start at 1).
+const EVERYONE: u64 = 0;
 
 struct Options {
     host: String,
@@ -208,6 +211,11 @@ async fn serve(
         let mut galaxy = galaxy.lock().await;
         galaxy.leave(presence);
         news.send((presence, ServerMessage::Left { presence })).ok();
+        // Whatever ship they piloted, they leave.
+        for (ship, pilot) in galaxy.pilot(&name, None) {
+            news.send((EVERYONE, ServerMessage::Piloted { ship, pilot }))
+                .ok();
+        }
     }
     println!("{address}: {name} disconnected");
     result
@@ -270,9 +278,44 @@ async fn aboard(
                 println!("{address}: {name} completed quest {quest}");
                 galaxy.lock().await.quest_done(name, &quest);
             }
-            Ok(ClientMessage::Edit { edit }) => {
+            Ok(ClientMessage::Edit { edit }) if edit.ship.is_none() => {
                 if galaxy.lock().await.edit(edit) {
                     news.send((presence, ServerMessage::Edited { edit })).ok();
+                }
+            }
+            Ok(ClientMessage::Edit { edit }) => {
+                let outcome = galaxy.lock().await.edit_ship(edit);
+                match (outcome, edit.ship) {
+                    (ShipEdit::Taken, _) => {
+                        news.send((presence, ServerMessage::Edited { edit })).ok();
+                    }
+                    (ShipEdit::Removed, Some(ship)) => {
+                        println!("{address}: {name} took ship {ship} apart");
+                        news.send((EVERYONE, ServerMessage::ShipRemoved { ship }))
+                            .ok();
+                    }
+                    _ => {}
+                }
+            }
+            Ok(ClientMessage::NewShip { place }) => {
+                let mut galaxy = galaxy.lock().await;
+                if let Some(ship) = galaxy.new_ship(name, place).and_then(|id| galaxy.ship(id)) {
+                    println!("{address}: {name} starts {} (ship {})", ship.name, ship.id);
+                    let ship = Box::new(ship);
+                    news.send((EVERYONE, ServerMessage::ShipAdded { ship }))
+                        .ok();
+                }
+            }
+            Ok(ClientMessage::Pilot { ship }) => {
+                for (ship, pilot) in galaxy.lock().await.pilot(name, ship) {
+                    news.send((EVERYONE, ServerMessage::Piloted { ship, pilot }))
+                        .ok();
+                }
+            }
+            Ok(ClientMessage::ShipMoved { ship, place }) => {
+                if galaxy.lock().await.ship_moved(name, ship, place) {
+                    news.send((presence, ServerMessage::ShipMoved { ship, place }))
+                        .ok();
                 }
             }
             Ok(ClientMessage::Hello { .. }) => {}
@@ -383,6 +426,101 @@ mod tests {
             next(&mut beta).await,
             ServerMessage::Left {
                 presence: alpha_presence
+            }
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_ship_is_seen_flown_by_one_and_left_on_going() {
+        let dir = std::env::temp_dir().join(format!("mmo-ships-{}", std::process::id()));
+        let galaxy = Arc::new(Mutex::new(Galaxy::load_or_create(&dir, "test", 1).unwrap()));
+        let (news, _) = broadcast::channel::<News>(64);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (g, n) = (galaxy.clone(), news.clone());
+        tokio::spawn(async move {
+            loop {
+                let (stream, address) = listener.accept().await.unwrap();
+                spawn_connection(stream, address, g.clone(), n.clone());
+            }
+        });
+        let send = |message: ClientMessage| Message::text(encode(&message));
+
+        let mut alpha = connect(port, "Alpha").await;
+        assert!(matches!(next(&mut alpha).await, ServerMessage::Welcome(_)));
+        let mut beta = connect(port, "Beta").await;
+        assert!(matches!(next(&mut beta).await, ServerMessage::Welcome(_)));
+        assert!(matches!(
+            next(&mut beta).await,
+            ServerMessage::Joined { .. }
+        ));
+        assert!(matches!(
+            next(&mut alpha).await,
+            ServerMessage::Joined { .. }
+        ));
+
+        let place = mmo_protocol::ShipPlace {
+            position: [6.125, 0.875, -150.125],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        alpha
+            .send(send(ClientMessage::NewShip { place }))
+            .await
+            .unwrap();
+        // Told to both, the builder too.
+        let id = match next(&mut alpha).await {
+            ServerMessage::ShipAdded { ship } if ship.owner == "Alpha" => ship.id,
+            other => panic!("expected the new ship, got {other:?}"),
+        };
+        assert!(
+            matches!(next(&mut beta).await, ServerMessage::ShipAdded { ship } if ship.id == id)
+        );
+
+        alpha
+            .send(send(ClientMessage::Pilot { ship: Some(id) }))
+            .await
+            .unwrap();
+        let piloted = ServerMessage::Piloted {
+            ship: id,
+            pilot: Some("Alpha".into()),
+        };
+        assert_eq!(next(&mut alpha).await, piloted);
+        assert_eq!(next(&mut beta).await, piloted);
+        // Beta asks too: told it is Alpha's, by itself and to Alpha alike.
+        beta.send(send(ClientMessage::Pilot { ship: Some(id) }))
+            .await
+            .unwrap();
+        assert_eq!(next(&mut beta).await, piloted);
+        assert_eq!(next(&mut alpha).await, piloted);
+
+        let moved = mmo_protocol::ShipPlace {
+            position: [6.0, 12.0, -170.0],
+            ..place
+        };
+        alpha
+            .send(send(ClientMessage::ShipMoved {
+                ship: id,
+                place: moved,
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            next(&mut beta).await,
+            ServerMessage::ShipMoved {
+                ship: id,
+                place: moved
+            }
+        );
+
+        // Gone, Alpha leaves the controls.
+        alpha.close(None).await.unwrap();
+        assert!(matches!(next(&mut beta).await, ServerMessage::Left { .. }));
+        assert_eq!(
+            next(&mut beta).await,
+            ServerMessage::Piloted {
+                ship: id,
+                pilot: None
             }
         );
         std::fs::remove_dir_all(&dir).ok();
