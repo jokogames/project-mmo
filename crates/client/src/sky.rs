@@ -27,17 +27,19 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "milkyway.wgsl");
         app.add_plugins(MaterialPlugin::<MilkyWayMaterial>::default());
-        app.insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.6, 0.7, 1.0),
-            brightness: 160.0,
-            ..default()
-        })
-        .add_systems(Startup, (spawn_camera, spawn_stars))
-        .add_systems(Update, drift_in_menu.run_if(in_state(Screen::Menu)))
-        .add_systems(
-            PostUpdate,
-            keep_sky_around_camera.before(TransformSystems::Propagate),
-        );
+        // The Sun's shadows only keep it from lighting the deck through the hull: coarse will do.
+        app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 1024 })
+            .insert_resource(GlobalAmbientLight {
+                color: Color::srgb(0.6, 0.7, 1.0),
+                brightness: 160.0,
+                ..default()
+            })
+            .add_systems(Startup, (spawn_camera, spawn_stars))
+            .add_systems(Update, drift_in_menu.run_if(in_state(Screen::Menu)))
+            .add_systems(
+                PostUpdate,
+                keep_sky_around_camera.before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -52,8 +54,10 @@ fn spawn_camera(mut commands: Commands) {
         MainCamera,
         Camera3d::default(),
         Tonemapping::None,
+        // Voxels need no smoothing of their edges: not drawing every pixel four times is worth more.
+        Msaa::Off,
         Bloom {
-            intensity: 0.25,
+            intensity: 0.1,
             ..Bloom::NATURAL
         },
         Projection::Perspective(PerspectiveProjection {

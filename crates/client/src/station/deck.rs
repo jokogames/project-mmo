@@ -329,6 +329,7 @@ impl Deck {
     }
 
     /// Whether a body of this radius can stand at `(x, z)`: on the deck, clear of what stands on it.
+    #[cfg(test)]
     pub fn walkable(&self, x: f32, z: f32, radius: f32) -> bool {
         self.on_deck(x, z, radius) && !self.blocked(Vec2::new(x, z), radius)
     }

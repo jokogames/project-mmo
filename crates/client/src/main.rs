@@ -117,6 +117,8 @@ fn main() {
     if capture.is_some() {
         window.focused = false;
         window.position = bevy::window::WindowPosition::At(IVec2::new(-20_000, -20_000));
+        // Unthrottled, so the frame rate it reports is what the machine can draw.
+        window.present_mode = bevy::window::PresentMode::AutoNoVsync;
     }
 
     let auto_connect = auto_connect || capture.is_some();
@@ -134,6 +136,14 @@ fn main() {
                 ..default()
             }),
     );
+    // Out of focus winit would slow a capture down to a few frames a second.
+    #[cfg(not(target_arch = "wasm32"))]
+    if capture.is_some() {
+        app.insert_resource(bevy::winit::WinitSettings {
+            focused_mode: bevy::winit::UpdateMode::Continuous,
+            unfocused_mode: bevy::winit::UpdateMode::Continuous,
+        });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(capture::Capture(capture))
         .insert_resource(capture::CaptureScenario {

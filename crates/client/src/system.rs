@@ -106,9 +106,9 @@ pub fn spawn_system(
             ..default()
         },
         bevy::light::CascadeShadowConfigBuilder {
-            num_cascades: 3,
+            num_cascades: 2,
             first_cascade_far_bound: 40.0,
-            maximum_distance: 400.0,
+            maximum_distance: 250.0,
             ..default()
         }
         .build(),

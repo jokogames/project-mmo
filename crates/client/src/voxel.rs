@@ -16,8 +16,12 @@ use bevy::prelude::*;
 /// A chunk is this many voxels a side.
 const CHUNK: i32 = 16;
 const CHUNK_VOLUME: usize = (CHUNK * CHUNK * CHUNK) as usize;
-/// Meshes are cut in regions of this many chunks a side, so what is off screen is not drawn.
+/// Meshes are cut in regions of this many chunks a side, so what is off screen is not drawn and
+/// a change draws again only its region. Grids that never change and are seen whole from afar
+/// take larger regions: fewer meshes to move every frame.
 const REGION: i32 = 4;
+/// What glows is drawn this bright: windows and lights read without dazzling.
+const GLOW: f32 = 0.6;
 
 /// How a voxel is drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -60,6 +64,8 @@ pub struct Grid {
     pub origin: Vec3,
     palette: Vec<Paint>,
     chunks: HashMap<IVec3, Box<[Voxel; CHUNK_VOLUME]>>,
+    /// Chunks a side of a region.
+    region: i32,
 }
 
 fn split(p: IVec3) -> (IVec3, usize) {
@@ -82,7 +88,14 @@ impl Grid {
                 finish: Finish::Matte,
             }],
             chunks: HashMap::new(),
+            region: REGION,
         }
+    }
+
+    /// Cut in regions of this many chunks a side.
+    pub fn with_region(mut self, chunks: i32) -> Self {
+        self.region = chunks.max(1);
+        self
     }
 
     /// The voxel of this paint (the same one each time it is asked for).
@@ -164,23 +177,24 @@ impl Grid {
     pub fn regions(&self) -> HashSet<IVec3> {
         self.chunks
             .keys()
-            .map(|key| key.div_euclid(IVec3::splat(REGION)))
+            .map(|key| key.div_euclid(IVec3::splat(self.region)))
             .collect()
     }
 
     /// The region a voxel is in.
-    pub fn region_of(p: IVec3) -> IVec3 {
+    pub fn region_of(&self, p: IVec3) -> IVec3 {
         p.div_euclid(IVec3::splat(CHUNK))
-            .div_euclid(IVec3::splat(REGION))
+            .div_euclid(IVec3::splat(self.region))
     }
 
     /// One region's meshes, one per finish.
     pub fn region_meshes(&self, region: IVec3) -> Vec<(Finish, Mesh)> {
         let mut faces: HashMap<Finish, Faces> = HashMap::new();
-        for z in 0..REGION {
-            for y in 0..REGION {
-                for x in 0..REGION {
-                    let key = region * REGION + IVec3::new(x, y, z);
+        let n = self.region;
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let key = region * n + IVec3::new(x, y, z);
                     let Some(chunk) = self.chunks.get(&key) else {
                         continue;
                     };
@@ -197,6 +211,36 @@ impl Grid {
             .filter(|(_, faces)| !faces.indices.is_empty())
             .map(|(finish, faces)| (finish, faces.build()))
             .collect()
+    }
+
+    /// The voxels a box (metres, in the grid's frame) overlaps, from the lowest to the highest.
+    fn cells_of(&self, min: Vec3, max: Vec3) -> (IVec3, IVec3) {
+        let lo = ((min - self.origin) / self.scale).floor().as_ivec3();
+        let hi = ((max - self.origin) / self.scale).ceil().as_ivec3() - IVec3::ONE;
+        (lo, hi)
+    }
+
+    /// Whether any voxel overlaps the box between two corners (metres, in the grid's frame).
+    pub fn solid_in(&self, min: Vec3, max: Vec3) -> bool {
+        let (lo, hi) = self.cells_of(min, max);
+        (lo.z..=hi.z).any(|z| {
+            (lo.y..=hi.y).any(|y| (lo.x..=hi.x).any(|x| self.get(IVec3::new(x, y, z)) != AIR))
+        })
+    }
+
+    /// The top of the highest voxel under a footprint (`min` and `max` on x and z), between two
+    /// heights: what a body standing there would rest on.
+    pub fn floor_under(&self, min: Vec2, max: Vec2, from: f32, down_to: f32) -> Option<f32> {
+        let (lo, hi) = self.cells_of(
+            Vec3::new(min.x, down_to, min.y),
+            Vec3::new(max.x, from, max.y),
+        );
+        (lo.y..=hi.y).rev().find_map(|y| {
+            let hit =
+                (lo.z..=hi.z).any(|z| (lo.x..=hi.x).any(|x| self.get(IVec3::new(x, y, z)) != AIR));
+            let top = self.origin.y + (y + 1) as f32 * self.scale;
+            (hit && top <= from + 1e-4).then_some(top)
+        })
     }
 
     /// How many paints the grid has (air included).
@@ -369,7 +413,12 @@ impl Grid {
                             dv[v] = h as f32;
                             let b = base.as_vec3();
                             let corners = [b, b + du, b + du + dv, b + dv];
-                            let paint = self.palette[face.0 as usize];
+                            let mut paint = self.palette[face.0 as usize];
+                            if paint.finish == Finish::Glow {
+                                for c in &mut paint.color[..3] {
+                                    *c *= GLOW;
+                                }
+                            }
                             out.entry(paint.finish).or_default().quad(
                                 corners.map(|c| self.origin + c * self.scale),
                                 normal.as_vec3(),
@@ -468,14 +517,14 @@ fn make_materials(mut commands: Commands, mut materials: ResMut<Assets<StandardM
                 ..default()
             },
             Finish::Polished => StandardMaterial {
-                perceptual_roughness: 0.22,
-                reflectance: 0.6,
+                perceptual_roughness: 0.5,
+                reflectance: 0.3,
                 ..default()
             },
             Finish::Metal => StandardMaterial {
-                perceptual_roughness: 0.32,
-                metallic: 0.55,
-                reflectance: 0.8,
+                perceptual_roughness: 0.55,
+                metallic: 0.4,
+                reflectance: 0.4,
                 ..default()
             },
             Finish::Glow => StandardMaterial {
@@ -518,7 +567,8 @@ impl VoxelBody {
         for z in -1..=1 {
             for y in -1..=1 {
                 for x in -1..=1 {
-                    self.dirty.insert(Grid::region_of(p + IVec3::new(x, y, z)));
+                    self.dirty
+                        .insert(self.grid.region_of(p + IVec3::new(x, y, z)));
                 }
             }
         }
@@ -713,5 +763,34 @@ mod tests {
         assert!(grid.raycast(from, Vec3::NEG_Z, 1.5).is_none());
         // Up, nothing either.
         assert!(grid.raycast(from, Vec3::Y, 10.0).is_none());
+    }
+
+    #[test]
+    fn a_box_meets_voxels_and_finds_the_floor() {
+        let mut grid = Grid::new(0.25);
+        let stone = grid.paint([0.5, 0.5, 0.5], Finish::Matte);
+        // A floor at y = 0 and a block half a metre high on it.
+        for z in -8..8 {
+            for x in -8..8 {
+                grid.set(IVec3::new(x, -1, z), stone);
+            }
+        }
+        grid.set(IVec3::new(4, 0, 0), stone);
+        grid.set(IVec3::new(4, 1, 0), stone);
+        // Standing on the floor, clear of the block.
+        assert!(!grid.solid_in(Vec3::new(-0.3, 0.02, -0.3), Vec3::new(0.3, 1.8, 0.3)));
+        assert!(grid.solid_in(Vec3::new(0.8, 0.02, -0.1), Vec3::new(1.2, 1.8, 0.1)));
+        let floor = |x: f32, from: f32| {
+            grid.floor_under(
+                Vec2::new(x - 0.1, -0.1),
+                Vec2::new(x + 0.1, 0.1),
+                from,
+                -1.0,
+            )
+        };
+        assert_eq!(floor(0.0, 1.0), Some(0.0));
+        assert_eq!(floor(1.1, 1.0), Some(0.5));
+        // Nothing whose top is above where it is asked from.
+        assert_eq!(floor(1.1, 0.3), Some(0.25));
     }
 }

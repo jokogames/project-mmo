@@ -13,10 +13,17 @@ use mmo_protocol::{ClientMessage, Place};
 use crate::avatar::{Gait, Limb, spawn_avatar};
 use crate::net::Connection;
 use crate::sky::MainCamera;
-use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Station};
+use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Insides, Station};
+use crate::voxel::VoxelBody;
 use crate::{InGame, Screen, Session};
 
 const RADIUS: f32 = 0.35;
+/// The body's height, for what it bumps its head on.
+const HEIGHT: f32 = 1.8;
+/// The highest step climbed without jumping.
+const STEP: f32 = 0.55;
+/// Fallen this far below the deck (through a hole someone made), the player is brought back.
+const LOST: f32 = -60.0;
 const WALK: f32 = 2.6;
 /// Running is faster than any person runs: the station is big, and time is precious.
 const RUN: f32 = 8.0;
@@ -208,8 +215,10 @@ fn keys_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
     d.normalize_or_zero()
 }
 
-/// Walking, running and jumping on the deck, held to it by the station's gravity, stopped by its
-/// walls.
+/// Walking, running and jumping on the deck, held down by the station's gravity: stopped by its
+/// voxels (walls, things, what players set), climbing steps, standing on what is under the feet,
+/// kept off the deck's open edges.
+#[allow(clippy::too_many_arguments)]
 fn walk(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -218,11 +227,14 @@ fn walk(
     autopilot: Res<Autopilot>,
     mut players: Query<(&mut Player, &mut Transform)>,
     mut models: Query<&mut Transform, (With<Model>, Without<Player>)>,
+    bodies: Query<&VoxelBody, With<Insides>>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let Ok((mut player, mut transform)) = players.single_mut() else {
+    let (Ok((mut player, mut transform)), Ok(insides)) = (players.single_mut(), bodies.single())
+    else {
         return;
     };
+    let grid = &insides.grid;
     let at = transform.translation;
     // Wanted motion along the deck, relative to where the view looks.
     let forward = Vec3::new(-rig.yaw.sin(), 0.0, -rig.yaw.cos());
@@ -258,24 +270,71 @@ fn walk(
     }
     player.velocity.y -= GRAVITY * dt;
 
+    let hits = |p: Vec3| {
+        grid.solid_in(
+            p + Vec3::new(-RADIUS, 0.02, -RADIUS),
+            p + Vec3::new(RADIUS, HEIGHT, RADIUS),
+        )
+    };
+    let footprint = |p: Vec3| {
+        (
+            Vec2::new(p.x - RADIUS, p.z - RADIUS),
+            Vec2::new(p.x + RADIUS, p.z + RADIUS),
+        )
+    };
     // Moved axis by axis, so a wall stops one and lets the body slide along it.
     let mut next = at;
     let step = player.velocity * dt;
-    if deck.walkable(next.x + step.x, next.z, RADIUS) {
-        next.x += step.x;
-    } else {
-        player.velocity.x = 0.0;
+    for axis in [0, 2] {
+        let mut moved = next;
+        moved[axis] += step[axis];
+        if !deck.on_deck(moved.x, moved.z, RADIUS) {
+            player.velocity[axis] = 0.0;
+            continue;
+        }
+        if !hits(moved) {
+            next = moved;
+            continue;
+        }
+        // A step, climbed on the way.
+        let (lo, hi) = footprint(moved);
+        let climbed = player
+            .grounded
+            .then(|| grid.floor_under(lo, hi, moved.y + STEP, moved.y + 0.01))
+            .flatten()
+            .map(|top| moved.with_y(top))
+            .filter(|p| !hits(*p));
+        match climbed {
+            Some(p) => next = p,
+            None => player.velocity[axis] = 0.0,
+        }
     }
-    if deck.walkable(next.x, next.z + step.z, RADIUS) {
-        next.z += step.z;
+    if step.y > 0.0 {
+        let up = next + Vec3::Y * step.y;
+        if hits(up) {
+            player.velocity.y = 0.0;
+        } else {
+            next = up;
+        }
+        player.grounded = false;
     } else {
-        player.velocity.z = 0.0;
+        let (lo, hi) = footprint(next);
+        let down = next.y + step.y;
+        match grid.floor_under(lo, hi, next.y + 0.01, down - 0.01) {
+            Some(top) => {
+                next.y = top;
+                player.velocity.y = 0.0;
+                player.grounded = true;
+            }
+            None => {
+                next.y = down;
+                player.grounded = false;
+            }
+        }
     }
-    next.y += step.y;
-    if next.y <= 0.0 {
-        next.y = 0.0;
-        player.velocity.y = 0.0;
-        player.grounded = true;
+    if next.y < LOST {
+        next = ARRIVAL;
+        player.velocity = Vec3::ZERO;
     }
     transform.translation = next;
 

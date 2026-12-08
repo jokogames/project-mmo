@@ -112,7 +112,11 @@ their back; the ships taken off the pads; the view out made gigantic (two crowns
 skyways, a palace six kilometres wide under its dome ahead of the spaceport, two habitat rings
 turning at 1 g, solar sails, sister stations tens of kilometres off), and the wall that hid it
 behind the force field gone. Build mode (B): the player becomes the Compas, flies, takes voxels
-off and sets them, undoes; the server keeps every change and passes it on to everyone connected.
+off and sets them, undoes; the server keeps every change and passes it on to everyone connected. Then: voxels are
+solid to the player (what is placed cannot be walked through; steps are climbed), lighter
+rendering (no MSAA, dimmer bloom and glow, matter materials, cheaper shadows, solid shapes
+outside) for 60 frames a second on a GTX 1050 Ti, and the station's parts linked by skyways,
+bridges from the hull and a causeway to the palace. F3 shows the frame rate.
 
 Next: other players seen aboard; ships built in build mode and flown; the project's name
 (probably "Big Rip").

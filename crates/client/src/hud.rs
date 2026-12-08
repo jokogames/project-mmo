@@ -27,7 +27,8 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(Screen::Playing), spawn_hud)
+        app.add_systems(OnEnter(Screen::Playing), (spawn_hud, spawn_frame_rate))
+            .add_systems(Update, frame_rate.run_if(in_state(Screen::Playing)))
             .add_systems(
                 Update,
                 (
@@ -68,7 +69,57 @@ struct Waypoint;
 #[derive(Component)]
 struct WaypointLabel;
 
-const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   J journal";
+/// The frame rate, top right, shown and hidden with F3.
+#[derive(Component)]
+struct FrameRate;
+
+fn spawn_frame_rate(mut commands: Commands) {
+    commands.spawn((
+        InGame,
+        FrameRate,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(18.0),
+            top: Val::Px(14.0),
+            ..default()
+        },
+        text("", 14.0, TEXT),
+    ));
+}
+
+/// Frames counted over half a second, and the slowest of them.
+fn frame_rate(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut shown: Query<(&mut Visibility, &mut Text), With<FrameRate>>,
+    mut window: Local<(f32, u32, f32)>,
+) {
+    let Ok((mut visibility, mut text)) = shown.single_mut() else {
+        return;
+    };
+    if keys.just_pressed(KeyCode::F3) {
+        *visibility = match *visibility {
+            Visibility::Hidden => Visibility::Inherited,
+            _ => Visibility::Hidden,
+        };
+    }
+    let (elapsed, frames, slowest) = &mut *window;
+    let dt = time.delta_secs();
+    *elapsed += dt;
+    *frames += 1;
+    *slowest = slowest.max(dt);
+    if *elapsed >= 0.5 {
+        text.0 = format!(
+            "{:.0} images/s  ·  la plus lente {:.0} ms",
+            *frames as f32 / *elapsed,
+            *slowest * 1000.0
+        );
+        *window = (0.0, 0, 0.0);
+    }
+}
+
+const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   J journal   ·   F3 images/s";
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (

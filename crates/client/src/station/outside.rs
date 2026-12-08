@@ -36,6 +36,9 @@ const AHEAD: f32 = -FRAC_PI_2;
 /// below, its radius.
 const ARCH_CENTER: Vec3 = Vec3::new(HUB.x, -2000.0, -900.0);
 const ARCH_RADIUS: f32 = 2600.0;
+/// The Nave's middle (x, z), and how far its front stands toward the deck from it.
+const NAVE: Vec2 = Vec2::new(HUB.x, -4000.0);
+const NAVE_FRONT: f32 = 560.0;
 
 pub fn spawn_outside(aboard: &mut ChildSpawnerCommands, queue: &mut MeshQueue) {
     // The hull hides the Sun from the deck: it alone casts shadows.
@@ -87,16 +90,13 @@ const APRON: (f32, f32, f32, f32) = (-170.0, 190.0, -430.0, 40.0);
 /// edge, lanes of old gold running out to its prow: voxels of 2 m.
 fn hull() -> Grid {
     // Its top just under the deck's voxels.
-    let mut grid = Grid::with_origin(2.0, Vec3::new(0.0, -0.5, 0.0));
+    let mut grid = Grid::with_origin(2.0, Vec3::new(0.0, -0.5, 0.0)).with_region(8);
     let p = Paints::new(&mut grid);
     let v = Vec3::new;
     let (x0, x1, z0, z1) = APRON;
     grid.shape(v(x0, -44.5, z0), v(x1, -0.5, z1), |c| {
         let edge = (c.x - x0).min(x1 - c.x).min(c.z - z0).min(z1 - c.z);
         let top = -0.5 - c.y;
-        if top > 2.0 && edge > 2.0 {
-            return None;
-        }
         Some(if edge < 2.0 && top < 2.0 {
             p.gold
         } else if edge < 2.0 && ((c.y / 6.0).floor() as i32).rem_euclid(2) == 0 {
@@ -112,10 +112,9 @@ fn hull() -> Grid {
 
 /// The lighthouses at the apron's prow, the nearest towers and their skyways: voxels of 2 m.
 fn near() -> Grid {
-    let mut grid = Grid::with_origin(2.0, Vec3::new(0.0, -0.5, 0.0));
+    let mut grid = Grid::with_origin(2.0, Vec3::new(0.0, -0.5, 0.0)).with_region(16);
     let p = Paints::new(&mut grid);
     let v = Vec3::new;
-    let mut rng = Rng::new(0xE7E2);
     let (x0, x1, z0, _) = APRON;
 
     // Two lighthouses at the prow's corners.
@@ -126,7 +125,7 @@ fn near() -> Grid {
             let m = d.x.abs().max(d.z.abs());
             let y = c.y;
             if y < 96.0 {
-                (m < 7.0 && m > 3.0).then_some(if y.rem_euclid(24.0) < 2.0 {
+                (m < 7.0).then_some(if y.rem_euclid(24.0) < 2.0 {
                     p.gold
                 } else {
                     p.marble
@@ -141,68 +140,207 @@ fn near() -> Grid {
         });
     }
 
-    // The nearest crown of towers, all round but for the view ahead of the mouth.
-    let mut placed = Vec::new();
-    let count = 13;
-    for i in 0..count {
-        let angle =
-            AHEAD + 0.55 + i as f32 / (count - 1) as f32 * (TAU - 1.1) + rng.range(-0.08, 0.08);
-        let at = HUB + Vec2::from_angle(angle) * rng.range(400.0, 900.0);
-        let half = rng.range(24.0, 50.0);
-        let height = rng.range(280.0, 950.0);
-        if under_the_arch(at, half) {
-            continue;
-        }
-        tower(&mut grid, &p, at.extend(-240.0), half, height + 240.0, i);
-        placed.push((at, half, height));
+    let towers = near_crown();
+    for (i, t) in towers.iter().enumerate() {
+        tower(
+            &mut grid,
+            &p,
+            t.at.extend(-240.0),
+            t.half,
+            t.height + 240.0,
+            i as u32,
+        );
     }
     // Skyways between neighbours close enough.
-    for pair in placed.windows(2) {
-        let ((a, ha, ya), (b, hb, yb)) = (pair[0], pair[1]);
-        if a.distance(b) < 700.0 {
-            let y = ya.min(yb) * 0.55;
-            let dir = (b - a).normalize();
-            skyway(&mut grid, &p, a + dir * ha * 0.6, b - dir * hb * 0.6, y);
+    for pair in towers.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a.at.distance(b.at) < 700.0 {
+            let (from, to) = a.facing(&b);
+            skyway(
+                &mut grid,
+                &p,
+                from,
+                to,
+                a.height.min(b.height) * 0.55,
+                5.0,
+                8.0,
+            );
+        }
+    }
+    // Bridges from the hull's edge to the towers nearest it, held up on arches.
+    let (x0, x1, z0, z1) = APRON;
+    for t in &towers {
+        let edge = Vec2::new(t.at.x.clamp(x0, x1), t.at.y.clamp(z0, z1));
+        if edge.distance(t.at) < 520.0 {
+            let to = t.at + (edge - t.at).normalize() * t.half * 0.6;
+            skyway(&mut grid, &p, edge, to, 24.0, 6.0, 10.0);
         }
     }
     grid
+}
+
+/// A tower of a crown: where it stands, how wide (half), how high above the deck.
+#[derive(Clone, Copy)]
+struct Tower {
+    at: Vec2,
+    half: f32,
+    height: f32,
+}
+
+impl Tower {
+    /// Where a bridge from this tower to another leaves and arrives, inside their walls.
+    fn facing(&self, other: &Tower) -> (Vec2, Vec2) {
+        let dir = (other.at - self.at).normalize_or_zero();
+        (
+            self.at + dir * self.half * 0.6,
+            other.at - dir * other.half * 0.6,
+        )
+    }
+}
+
+/// A crown of towers round the deck, all round but for the view ahead of the mouth (`gap`
+/// radians either side), clear of the arch.
+fn crown(
+    seed: u64,
+    count: usize,
+    gap: f32,
+    distance: (f32, f32),
+    half: (f32, f32),
+    height: (f32, f32),
+) -> Vec<Tower> {
+    let mut rng = Rng::new(seed);
+    let jitter = gap * 0.15;
+    (0..count)
+        .filter_map(|i| {
+            let angle = AHEAD
+                + gap
+                + i as f32 / (count - 1) as f32 * (TAU - 2.0 * gap)
+                + rng.range(-jitter, jitter);
+            let at = HUB + Vec2::from_angle(angle) * rng.range(distance.0, distance.1);
+            let half = rng.range(half.0, half.1);
+            let height = rng.range(height.0, height.1);
+            (!under_the_arch(at, half)).then_some(Tower { at, half, height })
+        })
+        .collect()
+}
+
+fn near_crown() -> Vec<Tower> {
+    crown(
+        0xE7E2,
+        13,
+        0.55,
+        (400.0, 900.0),
+        (24.0, 50.0),
+        (280.0, 950.0),
+    )
+}
+
+fn far_crown() -> Vec<Tower> {
+    crown(
+        0x51DE,
+        20,
+        0.35,
+        (1400.0, 3300.0),
+        (60.0, 140.0),
+        (700.0, 2400.0),
+    )
 }
 
 /// The second crown of towers, farther and higher: voxels of 8 m.
 fn middle() -> Grid {
-    let mut grid = Grid::new(8.0);
+    // Its top level with the deck's, for the causeway.
+    let mut grid = Grid::with_origin(8.0, Vec3::new(0.0, -0.5, 0.0)).with_region(16);
     let p = Paints::new(&mut grid);
-    let mut rng = Rng::new(0x51DE);
-    let count = 20;
-    for i in 0..count {
-        let angle =
-            AHEAD + 0.35 + i as f32 / (count - 1) as f32 * (TAU - 0.7) + rng.range(-0.06, 0.06);
-        let at = HUB + Vec2::from_angle(angle) * rng.range(1400.0, 3300.0);
-        let half = rng.range(60.0, 140.0);
-        let height = rng.range(700.0, 2400.0);
-        if under_the_arch(at, half) {
-            continue;
-        }
+    let towers = far_crown();
+    for (i, t) in towers.iter().enumerate() {
         tower(
             &mut grid,
             &p,
-            at.extend(-900.0),
-            half,
-            height + 900.0,
-            100 + i,
+            t.at.extend(-900.0),
+            t.half,
+            t.height + 900.0,
+            100 + i as u32,
         );
     }
+    // Skyways round the crown, and from each of the nearer towers out to the closest of these.
+    for pair in towers.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a.at.distance(b.at) < 1700.0 {
+            let (from, to) = a.facing(&b);
+            skyway(
+                &mut grid,
+                &p,
+                from,
+                to,
+                a.height.min(b.height) * 0.45,
+                16.0,
+                24.0,
+            );
+        }
+    }
+    for near in near_crown() {
+        let Some(far) = towers
+            .iter()
+            .min_by(|a, b| a.at.distance(near.at).total_cmp(&b.at.distance(near.at)))
+        else {
+            continue;
+        };
+        let (from, to) = near.facing(far);
+        skyway(&mut grid, &p, from, to, near.height * 0.4, 8.0, 16.0);
+    }
+    causeway(&mut grid, &p);
     grid
+}
+
+/// The causeway from the apron's prow to the Nave, straight ahead of the spaceport's mouth: a
+/// road of marble between gilded balustrades and lamps, on arches.
+fn causeway(grid: &mut Grid, p: &Paints) {
+    let s = grid.scale;
+    let (z_near, z_far) = (APRON.2, NAVE.y + NAVE_FRONT);
+    let (half_w, top, bottom, span) = (40.0, -0.5, -320.0, 96.0);
+    grid.shape(
+        Vec3::new(HUB.x - half_w, bottom, z_far),
+        Vec3::new(HUB.x + half_w, top + 3.0 * s, z_near),
+        |c| {
+            let across = (c.x - HUB.x).abs();
+            let u = (c.z - z_near).rem_euclid(span) / span;
+            let edge = across > half_w - s;
+            if c.y > top {
+                // Balustrades, and a lamp at every pier.
+                let lamp = u < s / span;
+                return edge.then_some(if lamp {
+                    p.candle
+                } else if c.y > top + s {
+                    return None;
+                } else {
+                    p.gold
+                });
+            }
+            if c.y > top - s {
+                return Some(if edge {
+                    p.gold
+                } else if across < s {
+                    p.old_gold
+                } else {
+                    p.marble
+                });
+            }
+            // Piers between arches, deep at the piers, shallow at mid span.
+            let depth = 12.0 + 140.0 * (2.0 * u - 1.0).powi(2);
+            let pier = !(0.12..=0.88).contains(&u);
+            (pier || c.y > top - depth).then_some(if pier { p.ivory } else { p.marble })
+        },
+    );
 }
 
 /// The Nave, its campaniles, the solar sails: voxels of 16 m.
 fn grand() -> Grid {
-    let mut grid = Grid::new(16.0);
+    let mut grid = Grid::new(16.0).with_region(16);
     let p = Paints::new(&mut grid);
     let v = Vec3::new;
 
     // The Nave: three tiers, each narrower, the dome on its drum over the last.
-    let c = Vec2::new(HUB.x, -4000.0);
+    let c = NAVE;
     let tiers = [
         (-1400.0, -200.0, 3100.0, 560.0),
         (-200.0, 420.0, 2500.0, 460.0),
@@ -273,7 +411,7 @@ fn grand() -> Grid {
 
 /// Sister stations, tens of kilometres off: voxels of 48 m.
 fn far() -> Grid {
-    let mut grid = Grid::new(48.0);
+    let mut grid = Grid::new(48.0).with_region(16);
     let p = Paints::new(&mut grid);
     let mut rng = Rng::new(0xFA2);
     for i in 0..9u32 {
@@ -347,7 +485,7 @@ fn tower(grid: &mut Grid, p: &Paints, foot: Vec3, half: f32, height: f32, seed: 
                         .max(d.y.abs())
                         .max((d.x.abs() + d.y.abs()) / SQRT_2)
                 };
-                if m > r || m < r - s * 1.5 {
+                if m > r {
                     return None;
                 }
                 let in_tier = y - tier * tier_height;
@@ -371,8 +509,7 @@ fn tower(grid: &mut Grid, p: &Paints, foot: Vec3, half: f32, height: f32, seed: 
             let flat = d.length();
             if dy < dome_h {
                 let outer = (flat / top_r).powi(2) + (dy / dome_h).powi(2);
-                let inner = (flat / (top_r - 1.5 * s)).powi(2) + (dy / (dome_h - 1.5 * s)).powi(2);
-                if outer > 1.0 || inner < 1.0 {
+                if outer > 1.0 {
                     return None;
                 }
                 let rib = (d.y.atan2(d.x) / TAU * 12.0).rem_euclid(1.0);
@@ -403,9 +540,9 @@ fn tower(grid: &mut Grid, p: &Paints, foot: Vec3, half: f32, height: f32, seed: 
 
 /// A covered skyway between two towers at a height: a gallery lit along its sides, a gilded
 /// roof, and an arch beneath springing from both towers.
-fn skyway(grid: &mut Grid, p: &Paints, a: Vec2, b: Vec2, y: f32) {
+fn skyway(grid: &mut Grid, p: &Paints, a: Vec2, b: Vec2, y: f32, half_w: f32, gallery_h: f32) {
     let s = grid.scale;
-    let (half_w, gallery_h, sag) = (5.0, 8.0, a.distance(b) * 0.18);
+    let sag = (a.distance(b) * 0.18).min(30.0 * s);
     let along = (b - a).normalize();
     let length = a.distance(b);
     let lo = a.min(b) - Vec2::splat(half_w + s);
@@ -455,9 +592,6 @@ fn palace(grid: &mut Grid, p: &Paints, min: Vec3, max: Vec3, seed: u32) {
         let dz = (c.z - min.z).min(max.z - c.z);
         let wall = dx.min(dz);
         let below_top = max.y - c.y;
-        if wall > 2.0 * s && below_top > 2.0 * s && c.y - min.y > s {
-            return None;
-        }
         if below_top < 2.0 * s {
             if wall < 2.0 * s {
                 return Some(p.gold);
@@ -494,7 +628,7 @@ fn drum(grid: &mut Grid, p: &Paints, base: Vec3, r: f32, h: f32) {
         base + Vec3::new(r, h, r),
         |c| {
             let d = (c - base).with_y(0.0).length();
-            if d > r || d < r - 1.5 * s {
+            if d > r {
                 return None;
             }
             let up = c.y - base.y;
@@ -508,9 +642,8 @@ fn drum(grid: &mut Grid, p: &Paints, base: Vec3, r: f32, h: f32) {
     );
 }
 
-/// A dome: half an ellipsoid shell over `base`, ribbed in gold over lapis.
+/// A dome: half an ellipsoid over `base`, ribbed in gold over lapis.
 fn dome(grid: &mut Grid, p: &Paints, base: Vec3, r: f32, h: f32) {
-    let s = grid.scale;
     grid.shape(
         base - Vec3::new(r, 0.0, r),
         base + Vec3::new(r, h, r),
@@ -518,8 +651,7 @@ fn dome(grid: &mut Grid, p: &Paints, base: Vec3, r: f32, h: f32) {
             let d = (c - base).with_y(0.0);
             let up = c.y - base.y;
             let outer = (d.length() / r).powi(2) + (up / h).powi(2);
-            let inner = (d.length() / (r - 1.5 * s)).powi(2) + (up / (h - 1.5 * s)).powi(2);
-            if outer > 1.0 || inner < 1.0 {
+            if outer > 1.0 {
                 return None;
             }
             let rib = (d.z.atan2(d.x) / TAU * 16.0).rem_euclid(1.0);
@@ -554,8 +686,8 @@ fn globe(grid: &mut Grid, p: &Paints, center: Vec3, r: f32, seed: u32) {
     let s = grid.scale;
     grid.shape(center - Vec3::splat(r), center + Vec3::splat(r), |c| {
         let d = c - center;
-        let l = d.length();
-        if l > r || l < r - 1.5 * s {
+        let l = d.length().max(1e-3);
+        if l > r {
             return None;
         }
         let lat = (d.y / l).asin();
@@ -584,7 +716,7 @@ fn globe(grid: &mut Grid, p: &Paints, center: Vec3, r: f32, seed: u32) {
 /// A habitat ring in its own frame (its axis along y): a hollow torus of ivory, gilded bands
 /// round it, windows all along its inner face; spokes to a hub if it has them.
 fn ring(radius: f32, spokes: bool, s: f32) -> Grid {
-    let mut grid = Grid::with_origin(s, Vec3::splat(-s / 2.0));
+    let mut grid = Grid::with_origin(s, Vec3::splat(-s / 2.0)).with_region(16);
     let p = Paints::new(&mut grid);
     let tube = radius * 0.04;
     let reach = radius + tube + s;
@@ -598,7 +730,7 @@ fn ring(radius: f32, spokes: bool, s: f32) -> Grid {
                 return None;
             }
             let off = Vec2::new(r - radius, c.y).length();
-            if off > tube || off < tube - s * 1.5 {
+            if off > tube {
                 return None;
             }
             let a = c.z.atan2(c.x) / TAU;
@@ -650,5 +782,31 @@ fn ring(radius: f32, spokes: bool, s: f32) -> Grid {
 pub fn spin(time: Res<Time>, mut rings: Query<(&Spin, &mut Transform)>) {
     for (spin, mut transform) in &mut rings {
         transform.rotate_local_y(spin.0 * time.delta_secs());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn towers_stand_clear_of_the_hull_the_arch_and_the_causeway() {
+        let (x0, x1, z0, z1) = APRON;
+        for t in near_crown().iter().chain(far_crown().iter()) {
+            let on_hull = t.at.x + t.half > x0
+                && t.at.x - t.half < x1
+                && t.at.y + t.half > z0
+                && t.at.y - t.half < z1;
+            assert!(!on_hull, "a tower on the hull at {}", t.at);
+            assert!(
+                !under_the_arch(t.at, t.half),
+                "a tower under the arch at {}",
+                t.at
+            );
+            let on_causeway = (t.at.x - HUB.x).abs() < t.half + 40.0
+                && t.at.y < APRON.2
+                && t.at.y > NAVE.y + NAVE_FRONT;
+            assert!(!on_causeway, "a tower on the causeway at {}", t.at);
+        }
     }
 }
