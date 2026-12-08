@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod atmosphere;
+mod avatar;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod hud;
@@ -14,6 +15,7 @@ mod space;
 mod station;
 mod system;
 mod terrain;
+mod voxel;
 
 use bevy::prelude::*;
 use mmo_protocol::Welcome;
@@ -156,6 +158,7 @@ fn main() {
             space::SpacePlugin,
             terrain::TerrainPlugin,
             atmosphere::AtmospherePlugin,
+            voxel::VoxelPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

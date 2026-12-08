@@ -147,6 +147,12 @@ pub enum Prop {
         height: f32,
         color: [f32; 4],
     },
+    /// A statue on its plinth, looking toward `facing`; `scale` 1 is life-size.
+    Statue {
+        at: Vec2,
+        scale: f32,
+        facing: Vec2,
+    },
     /// A bed (in the cabin).
     Bed { min: Vec2, max: Vec2 },
     /// A desk with a screen (in the cabin).
@@ -196,6 +202,22 @@ pub fn props() -> Vec<Prop> {
             min: v(28.5, z),
             max: v(32.0, z + 7.0),
             facing: Vec2::NEG_X,
+        });
+    }
+    // Statues in the promenade's corners, looking in.
+    for (x, z) in [(-21.5, -33.5), (29.5, -33.5), (-21.5, -66.5), (29.5, -66.5)] {
+        props.push(Prop::Statue {
+            at: v(x, z),
+            scale: 1.0,
+            facing: v(4.0 - x, -50.0 - z),
+        });
+    }
+    // Two giants either side of the way into the spaceport.
+    for x in [-4.0, 16.0] {
+        props.push(Prop::Statue {
+            at: v(x, -117.0),
+            scale: 3.0,
+            facing: v(0.0, -1.0),
         });
     }
     // The spaceport: containers stacked along its walls.
@@ -388,6 +410,11 @@ impl Deck {
         Vec::new()
     }
 
+    /// The grid's cells, from `min` (included) to `max` (excluded).
+    pub fn grid_bounds(&self) -> (IVec2, IVec2) {
+        (self.min, self.min + self.size)
+    }
+
     /// Every cell of deck: its grid coordinates and its room.
     pub fn floor_cells(&self) -> impl Iterator<Item = (i32, i32, u8)> + '_ {
         (self.min.y..self.min.y + self.size.y).flat_map(move |z| {
@@ -412,6 +439,10 @@ fn footprint(prop: &Prop) -> Option<(Vec2, Vec2)> {
             Some((at - half, at + half))
         }
         Prop::Pillar { at } => Some((at - Vec2::splat(1.2), at + Vec2::splat(1.2))),
+        Prop::Statue { at, scale, .. } => {
+            let half = Vec2::splat(0.95 * scale + 0.25);
+            Some((at - half, at + half))
+        }
         Prop::Kiosk { min, max, .. }
         | Prop::Container { min, max, .. }
         | Prop::Bed { min, max }

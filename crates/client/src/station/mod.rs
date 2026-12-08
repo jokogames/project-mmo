@@ -10,6 +10,7 @@
 //! The station is on rails ([`Rails::Station`]): its place comes from the universe clock, the same
 //! for everyone. Everything aboard lives in its frame: metres from its origin, the deck at y = 0.
 
+mod baroque;
 mod build;
 pub mod deck;
 mod outside;
@@ -22,7 +23,7 @@ pub use deck::{ARRIVAL, ARRIVAL_HEADING, BOARDING, BOARDING_REACH, Deck};
 
 use crate::space::{Focus, Rails, Step, WorldPos, WorldVel, dvec};
 use crate::{InGame, Screen, Session};
-use build::Builder;
+use crate::voxel::{VoxelMaterials, spawn_grid};
 use deck::{PADS, ROOMS, Style};
 
 pub struct StationPlugin;
@@ -47,67 +48,18 @@ pub fn spawn_station(
     session: Res<Session>,
     time: Res<Time>,
     deck: Res<Deck>,
+    voxels: Res<VoxelMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut focus: ResMut<Focus>,
 ) {
     let now = session.universe_time(&time);
     let state = mmo_protocol::sol::station_state(&session.welcome.system, now);
-    let painted = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.65,
-        ..default()
-    });
-    // Ships' wings and fins are thin slabs, seen from both sides.
-    let painted_both = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.45,
-        cull_mode: None,
-        double_sided: true,
-        ..default()
-    });
-    // What glows: unlit, its colours per vertex (above 1 for the bloom), seen from both sides.
-    let glowing = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-
-    let (paint, glow) = build::insides(&deck);
-
-    // The way to the ship, marked on the deck: chevrons every cell, glowing.
-    let mut guide = Builder::default();
-    let path = deck.path(ARRIVAL, BOARDING);
-    for pair in path.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let along = (b - a).normalize_or(Vec3::NEG_Z);
-        let side = along.cross(Vec3::Y);
-        let at = a + Vec3::Y * 0.02;
-        let tip = at + along * 0.45;
-        let back = at - along * 0.15;
-        for w in [-1.0f32, 1.0] {
-            let wing = back + side * 0.4 * w;
-            guide.quad(
-                [tip, wing, wing - along * 0.18, tip - along * 0.18],
-                [0.15, 1.3, 1.8, 1.0],
-            );
-        }
-    }
+    let insides = build::station(&deck);
 
     // The force field across the spaceport's mouth.
     let port = &ROOMS[4];
     let (port_min, port_max) = port.bounds();
-    let mut field = Builder::default();
-    field.quad(
-        [
-            Vec3::new(port_min.x, 0.0, port_min.y),
-            Vec3::new(port_max.x, 0.0, port_min.y),
-            Vec3::new(port_max.x, port.ceiling, port_min.y),
-            Vec3::new(port_min.x, port.ceiling, port_min.y),
-        ],
-        [1.0, 1.0, 1.0, 1.0],
-    );
     let field_material = materials.add(StandardMaterial {
         base_color: Color::srgba(0.3, 0.7, 1.0, 0.06),
         alpha_mode: AlphaMode::Add,
@@ -129,79 +81,36 @@ pub fn spawn_station(
         .id();
     focus.0 = Some(station);
     commands.entity(station).with_children(|aboard| {
+        spawn_grid(aboard, &insides, &mut meshes, &voxels);
         aboard.spawn((
-            Mesh3d(meshes.add(paint.build())),
-            MeshMaterial3d(painted.clone()),
-        ));
-        aboard.spawn((
-            Mesh3d(meshes.add(glow.build())),
-            MeshMaterial3d(glowing.clone()),
-        ));
-        aboard.spawn((
-            Mesh3d(meshes.add(guide.build())),
-            MeshMaterial3d(glowing.clone()),
-        ));
-        aboard.spawn((
-            Mesh3d(meshes.add(field.build())),
+            Mesh3d(meshes.add(Rectangle::new(
+                port_max.x - port_min.x,
+                port.ceiling,
+            ))),
             MeshMaterial3d(field_material),
+            Transform::from_xyz(
+                (port_min.x + port_max.x) / 2.0,
+                port.ceiling / 2.0,
+                port_min.y,
+            ),
         ));
 
         // The ships on their pads.
         for (at, kind) in PADS {
-            let (hull, glows, canopy) = ship::ship(kind);
+            let hull = ship::ship(kind);
             aboard
                 .spawn((Transform::from_translation(at), Visibility::default()))
-                .with_children(|ship| {
-                    ship.spawn((
-                        Mesh3d(meshes.add(hull.build())),
-                        MeshMaterial3d(painted_both.clone()),
-                    ));
-                    ship.spawn((
-                        Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(24, 12))),
-                        MeshMaterial3d(materials.add(StandardMaterial {
-                            base_color: Color::srgb(0.04, 0.08, 0.14),
-                            perceptual_roughness: 0.08,
-                            reflectance: 0.9,
-                            ..default()
-                        })),
-                        Transform::from_translation(canopy).with_scale(Vec3::new(1.4, 0.8, 2.6)),
-                    ));
-                    for engine in glows {
-                        ship.spawn((
-                            Mesh3d(meshes.add(Circle::new(engine.radius))),
-                            MeshMaterial3d(materials.add(StandardMaterial {
-                                base_color: LinearRgba::rgb(0.3, 0.8, 1.8).into(),
-                                unlit: true,
-                                cull_mode: None,
-                                ..default()
-                            })),
-                            Transform::from_translation(engine.at),
-                        ));
-                    }
-                });
+                .with_children(|ship| spawn_grid(ship, &hull, &mut meshes, &voxels));
         }
-
-        // The boarding point: a ring of light at the foot of the ramp.
-        aboard.spawn((
-            Mesh3d(meshes.add(Annulus::new(1.0, 1.25).mesh().resolution(48))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: LinearRgba::rgb(0.3, 2.5, 0.8).into(),
-                unlit: true,
-                cull_mode: None,
-                ..default()
-            })),
-            Transform::from_translation(BOARDING + Vec3::Y * 0.03)
-                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-        ));
 
         // Lights: in every room, spread over its floor, warmer in the cabin and the promenade.
         for room in &ROOMS {
             let (min, max) = room.bounds();
             let (spacing, color, strength) = match room.style {
                 Style::Cabin => (12.0, Color::srgb(1.0, 0.85, 0.65), 0.6),
-                Style::Corridor => (10.0, Color::srgb(0.85, 0.92, 1.0), 0.7),
+                Style::Corridor => (10.0, Color::srgb(1.0, 0.86, 0.66), 0.8),
                 Style::Promenade => (20.0, Color::srgb(1.0, 0.9, 0.75), 2.5),
-                Style::Hangar => (40.0, Color::srgb(0.85, 0.9, 1.0), 8.0),
+                Style::Hangar => (40.0, Color::srgb(1.0, 0.88, 0.7), 8.0),
             };
             let count = ((max - min) / spacing).ceil().max(Vec2::ONE);
             for i in 0..count.x as i32 {
@@ -224,7 +133,7 @@ pub fn spawn_station(
             }
         }
 
-        outside::spawn_outside(aboard, &mut meshes, painted.clone(), glowing.clone());
+        outside::spawn_outside(aboard, &mut meshes, &voxels);
     });
 }
 

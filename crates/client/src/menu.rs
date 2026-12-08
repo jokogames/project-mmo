@@ -9,9 +9,9 @@ use mmo_protocol::{MAX_NAME_CHARS, ServerMessage, is_valid_name};
 use crate::net::{Connection, NetEvent};
 use crate::{Screen, ServerAddress, Session};
 
-const ACCENT: Color = Color::srgb(0.35, 0.85, 1.0);
-const TEXT: Color = Color::srgb(0.88, 0.92, 1.0);
-const FAINT: Color = Color::srgb(0.55, 0.62, 0.75);
+const ACCENT: Color = Color::srgb(0.96, 0.76, 0.36);
+const TEXT: Color = Color::srgb(0.97, 0.93, 0.83);
+const FAINT: Color = Color::srgb(0.74, 0.66, 0.52);
 const ERROR: Color = Color::srgb(1.0, 0.5, 0.45);
 
 pub struct MenuPlugin;
@@ -112,7 +112,7 @@ fn button(marker: impl Component, text: &str, primary: bool) -> impl Bundle {
         },
         BorderColor::all(if primary { ACCENT } else { FAINT }),
         BackgroundColor(if primary {
-            Color::srgba(0.2, 0.6, 0.8, 0.35)
+            Color::srgba(0.6, 0.38, 0.1, 0.4)
         } else {
             Color::srgba(1.0, 1.0, 1.0, 0.04)
         }),
@@ -192,7 +192,7 @@ fn spawn_menu(
                             ..default()
                         },
                         BorderColor::all(FAINT),
-                        BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.85)),
+                        BackgroundColor(Color::srgba(0.07, 0.025, 0.035, 0.85)),
                     ))
                     .id();
                 row.spawn(button(DiceButton, "Au hasard", false));

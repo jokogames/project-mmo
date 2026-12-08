@@ -10,9 +10,9 @@ use crate::sky::MainCamera;
 use crate::station::Station;
 use crate::{InGame, Screen, Session};
 
-const ACCENT: Color = Color::srgb(0.35, 0.85, 1.0);
-const TEXT: Color = Color::srgb(0.88, 0.92, 1.0);
-const FAINT: Color = Color::srgb(0.55, 0.62, 0.75);
+const ACCENT: Color = Color::srgb(0.96, 0.76, 0.36);
+const TEXT: Color = Color::srgb(0.97, 0.93, 0.83);
+const FAINT: Color = Color::srgb(0.74, 0.66, 0.52);
 const DONE: Color = Color::srgb(0.45, 0.95, 0.6);
 const SHADOW: Color = Color::srgba(0.0, 0.0, 0.0, 0.9);
 
@@ -169,7 +169,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
                     ..default()
                 },
                 BorderColor::all(ACCENT.with_alpha(0.5)),
-                BackgroundColor(Color::srgba(0.02, 0.05, 0.1, 0.75)),
+                BackgroundColor(Color::srgba(0.07, 0.025, 0.035, 0.75)),
                 children![text("Journal  [J]", 14.0, TEXT)],
             ),
         ],
@@ -194,7 +194,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             ..default()
         },
         BorderColor::all(ACCENT.with_alpha(0.5)),
-        BackgroundColor(Color::srgba(0.02, 0.05, 0.1, 0.9)),
+        BackgroundColor(Color::srgba(0.07, 0.025, 0.035, 0.9)),
         Visibility::Hidden,
         GlobalZIndex(4),
         children![
@@ -333,7 +333,7 @@ fn journal_button(
         match interaction {
             Interaction::Pressed => journal.open = !journal.open,
             Interaction::Hovered => background.0 = ACCENT.with_alpha(0.25),
-            Interaction::None => background.0 = Color::srgba(0.02, 0.05, 0.1, 0.75),
+            Interaction::None => background.0 = Color::srgba(0.07, 0.025, 0.035, 0.75),
         }
     }
 }

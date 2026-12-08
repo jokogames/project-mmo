@@ -2,26 +2,21 @@
 //! deck with ZQSD (WASD on QWERTY, the keys are read by where they sit), jump with Space, and the
 //! mouse turns the view. The station's artificial gravity holds them down.
 //!
-//! The character is a CC0 test model (Quaternius' "Man", from poly.pizza), with its idle, walk,
-//! run and jump animations.
+//! The character is built of voxels ([`crate::avatar`]), its limbs swung as it walks, runs and
+//! jumps.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::{ClientMessage, Place};
 
+use crate::avatar::{Gait, Limb, spawn_avatar};
 use crate::net::Connection;
+use crate::voxel::VoxelMaterials;
 use crate::sky::MainCamera;
 use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Station};
 use crate::{InGame, Screen, Session};
 
-const MODEL: &str = "embedded://man.glb";
-/// The model's scale to a person about 1.8 m tall (it comes about 5.2 m tall).
-const MODEL_SCALE: f32 = 0.35;
 const RADIUS: f32 = 0.35;
 const WALK: f32 = 2.6;
 /// Running is faster than any person runs: the station is big, and time is precious.
@@ -36,14 +31,6 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        // The model travels inside the game's binary: nothing to install beside it.
-        app.world_mut()
-            .resource_mut::<EmbeddedAssetRegistry>()
-            .insert_asset(
-                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/man.glb")),
-                Path::new("man.glb"),
-                include_bytes!("../assets/man.glb").as_slice(),
-            );
         app.add_systems(
             OnEnter(Screen::Playing),
             spawn_player.after(crate::station::spawn_station),
@@ -51,7 +38,7 @@ impl Plugin for PlayerPlugin {
         .add_systems(OnExit(Screen::Playing), release_cursor)
         .add_systems(
             Update,
-            (grab_cursor, look, walk, animate, attach_animations, report)
+            (grab_cursor, look, walk, animate, report)
                 .chain()
                 .run_if(in_state(Screen::Playing)),
         )
@@ -81,26 +68,8 @@ pub struct CameraRig {
     pub distance: f32,
 }
 
-/// Which animation plays.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Motion {
-    Idle,
-    Walk,
-    Run,
-    Jump,
-}
-
-#[derive(Resource)]
-struct Animations {
-    graph: Handle<AnimationGraph>,
-    nodes: [AnimationNodeIndex; 4],
-}
-
 #[derive(Component)]
 struct Model;
-
-#[derive(Component)]
-struct Animated(Motion);
 
 /// Set by a capture scenario to move the player without a keyboard.
 #[derive(Resource, Default)]
@@ -113,8 +82,8 @@ struct ReportTimer(Timer, Place);
 fn spawn_player(
     mut commands: Commands,
     session: Res<Session>,
-    assets: Res<AssetServer>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    voxels: Res<VoxelMaterials>,
+    mut meshes: ResMut<Assets<Mesh>>,
     stations: Query<Entity, With<Station>>,
 ) {
     let Ok(station) = stations.single() else {
@@ -123,13 +92,6 @@ fn spawn_player(
     let place = session.welcome.place.unwrap_or(Place {
         position: ARRIVAL.to_array(),
         heading: ARRIVAL_HEADING,
-    });
-    let clip = |i: usize| assets.load(GltfAssetLabel::Animation(i).from_asset(MODEL));
-    // In the model: 2 Idle, 3 Jump, 5 Run, 10 Walk.
-    let (graph, nodes) = AnimationGraph::from_clips([clip(2), clip(10), clip(5), clip(3)]);
-    commands.insert_resource(Animations {
-        graph: graphs.add(graph),
-        nodes: [nodes[0], nodes[1], nodes[2], nodes[3]],
     });
     commands.insert_resource(CameraRig {
         yaw: place.heading,
@@ -155,10 +117,10 @@ fn spawn_player(
         .with_children(|body| {
             body.spawn((
                 Model,
-                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
-                Transform::from_scale(Vec3::splat(MODEL_SCALE))
-                    .with_rotation(Quat::from_rotation_y(place.heading + std::f32::consts::PI)),
-            ));
+                Transform::from_rotation(Quat::from_rotation_y(place.heading)),
+                Visibility::default(),
+            ))
+            .with_children(|model| spawn_avatar(model, &mut meshes, &voxels));
         })
         .id();
     commands.entity(station).add_child(player);
@@ -314,72 +276,32 @@ fn walk(
         player.heading += turn * (10.0 * dt).min(1.0);
     }
     if let Ok(mut model) = models.single_mut() {
-        model.rotation = Quat::from_rotation_y(player.heading + std::f32::consts::PI);
+        model.rotation = Quat::from_rotation_y(player.heading);
     }
 }
 
-fn motion_of(player: &Player) -> Motion {
+fn gait_of(player: &Player) -> Gait {
     let speed = Vec2::new(player.velocity.x, player.velocity.z).length();
     if !player.grounded {
-        Motion::Jump
-    } else if speed > (WALK + RUN) / 2.0 {
-        Motion::Run
+        Gait::Jumping
     } else if speed > 0.4 {
-        Motion::Walk
+        Gait::Moving(speed)
     } else {
-        Motion::Idle
+        Gait::Idle
     }
 }
 
-/// Once the model's scene is in, its animation player gets the graph and starts idling.
-fn attach_animations(
-    mut commands: Commands,
-    animations: Option<Res<Animations>>,
-    mut players: Query<(Entity, &mut AnimationPlayer), Without<AnimationGraphHandle>>,
-) {
-    let Some(animations) = animations else {
-        return;
-    };
-    for (entity, mut player) in &mut players {
-        let mut transitions = AnimationTransitions::new();
-        transitions
-            .play(&mut player, animations.nodes[0], Duration::ZERO)
-            .repeat();
-        commands.entity(entity).insert((
-            AnimationGraphHandle(animations.graph.clone()),
-            transitions,
-            Animated(Motion::Idle),
-        ));
-    }
-}
-
+/// The body's limbs, swung by how it moves.
 fn animate(
-    animations: Option<Res<Animations>>,
+    time: Res<Time>,
     players: Query<&Player>,
-    mut animated: Query<(
-        &mut AnimationPlayer,
-        &mut AnimationTransitions,
-        &mut Animated,
-    )>,
+    mut limbs: Query<(&Limb, &crate::avatar::Rest, &mut Transform)>,
+    mut phase: Local<f32>,
 ) {
-    let (Some(animations), Ok(player)) = (animations, players.single()) else {
+    let Ok(player) = players.single() else {
         return;
     };
-    let wanted = motion_of(player);
-    for (mut animation, mut transitions, mut current) in &mut animated {
-        if current.0 == wanted {
-            continue;
-        }
-        current.0 = wanted;
-        let node = animations.nodes[wanted as usize];
-        let playing = transitions.play(&mut animation, node, Duration::from_millis(200));
-        if wanted != Motion::Jump {
-            playing.repeat();
-        }
-        if wanted == Motion::Run {
-            playing.set_speed(1.3);
-        }
-    }
+    crate::avatar::pose(&time, gait_of(player), &mut phase, &mut limbs);
 }
 
 /// The view, behind and above the player, turned by the mouse; in the station's frame, then placed
