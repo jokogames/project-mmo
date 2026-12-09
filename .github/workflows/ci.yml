@@ -135,8 +135,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp target/x86_64-unknown-linux-musl/release/mmo-server mmo-server-linux-x86_64
-          gh release create "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
+          # A re-run of a failed deploy finds the release already there: its files are replaced.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
+              --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
+          fi
 
       - name: SSH key
         env:
