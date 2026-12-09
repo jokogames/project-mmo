@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bevy",
  "js-sys",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-protocol"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "futures-util",

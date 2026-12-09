@@ -32,7 +32,6 @@ impl Plugin for HudPlugin {
             .add_systems(
                 Update,
                 (
-                    fade_in,
                     objective_message,
                     journal_notice,
                     journal_button,
@@ -50,8 +49,6 @@ impl Plugin for HudPlugin {
     }
 }
 
-#[derive(Component)]
-struct Fade;
 #[derive(Component)]
 struct Objective;
 #[derive(Component)]
@@ -281,44 +278,11 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
         Visibility::Hidden,
         children![text("◆", 22.0, DONE), (WaypointLabel, text("", 13.0, DONE)),],
     ));
-
-    // Black over everything, fading away.
-    commands.spawn((
-        InGame,
-        Fade,
-        Node {
-            position_type: PositionType::Absolute,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        BackgroundColor(Color::BLACK),
-        GlobalZIndex(10),
-    ));
-}
-
-fn since_arrival(time: &Time, session: &Session) -> f64 {
-    time.elapsed_secs_f64() - session.started
 }
 
 /// Visible, then fading out: 1 until `hold`, down to 0 at `hold + fade`.
 fn fading(t: f64, hold: f64, fade: f64) -> f32 {
     (1.0 - (t - hold) / fade).clamp(0.0, 1.0) as f32
-}
-
-fn fade_in(
-    time: Res<Time>,
-    session: Res<Session>,
-    mut fade: Query<(&mut BackgroundColor, &mut Visibility), With<Fade>>,
-) {
-    let Ok((mut color, mut visibility)) = fade.single_mut() else {
-        return;
-    };
-    let alpha = 1.0 - (since_arrival(&time, &session) / 0.8).clamp(0.0, 1.0) as f32;
-    color.0 = Color::BLACK.with_alpha(alpha);
-    if alpha <= 0.0 {
-        *visibility = Visibility::Hidden;
-    }
 }
 
 /// "Rejoignez votre vaisseau sur le spatioport", at once, briefly: the player can move all along.

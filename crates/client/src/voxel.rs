@@ -540,6 +540,7 @@ pub struct VoxelPlugin;
 impl Plugin for VoxelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MeshQueue>()
+            .init_resource::<MeshBudget>()
             .add_systems(PreStartup, make_materials)
             .add_systems(PostUpdate, (redraw_bodies, release_meshes));
     }
@@ -610,11 +611,27 @@ impl VoxelBody {
             }
         }
     }
+
+    /// Regions still to be drawn.
+    pub fn dirty_regions(&self) -> usize {
+        self.dirty.len()
+    }
 }
 
 /// Triangles handed to the GPU in one frame at most: a burst of millions at once (the station
 /// spawning) can make the driver give up the device.
-const TRIANGLES_PER_FRAME: usize = 40_000;
+pub const TRIANGLES_PER_FRAME: usize = 40_000;
+
+/// Triangles handed to the GPU this frame at most: [`TRIANGLES_PER_FRAME`] in game, more on the
+/// loading screen.
+#[derive(Resource)]
+pub struct MeshBudget(pub usize);
+
+impl Default for MeshBudget {
+    fn default() -> Self {
+        Self(TRIANGLES_PER_FRAME)
+    }
+}
 
 fn triangles(mesh: &Mesh) -> usize {
     mesh.indices().map_or(0, |i| i.len() / 3)
@@ -625,16 +642,24 @@ fn triangles(mesh: &Mesh) -> usize {
 #[derive(Resource, Default)]
 pub struct MeshQueue(VecDeque<(Entity, Finish, Mesh, bool)>);
 
+impl MeshQueue {
+    /// Meshes still waiting.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 fn release_meshes(
     mut commands: Commands,
     mut queue: ResMut<MeshQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<VoxelMaterials>,
+    most: Res<MeshBudget>,
 ) {
-    let mut budget = TRIANGLES_PER_FRAME;
+    let mut budget = most.0;
     while let Some((_, _, mesh, _)) = queue.0.front() {
         let n = triangles(mesh);
-        if n > budget && budget < TRIANGLES_PER_FRAME {
+        if n > budget && budget < most.0 {
             break;
         }
         budget = budget.saturating_sub(n);
@@ -663,8 +688,9 @@ pub fn redraw_bodies(
     mut bodies: Query<(Entity, &mut VoxelBody)>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<VoxelMaterials>,
+    most: Res<MeshBudget>,
 ) {
-    let mut budget = TRIANGLES_PER_FRAME;
+    let mut budget = most.0;
     for (entity, mut body) in &mut bodies {
         let body = &mut *body;
         while budget > 0 {

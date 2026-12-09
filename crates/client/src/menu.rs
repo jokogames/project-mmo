@@ -9,9 +9,9 @@ use mmo_protocol::{MAX_NAME_CHARS, ServerMessage, is_valid_name};
 use crate::net::{Connection, NetEvent};
 use crate::{Screen, ServerAddress, Session};
 
-const ACCENT: Color = Color::srgb(0.96, 0.76, 0.36);
-const TEXT: Color = Color::srgb(0.97, 0.93, 0.83);
-const FAINT: Color = Color::srgb(0.74, 0.66, 0.52);
+pub const ACCENT: Color = Color::srgb(0.96, 0.76, 0.36);
+pub const TEXT: Color = Color::srgb(0.97, 0.93, 0.83);
+pub const FAINT: Color = Color::srgb(0.74, 0.66, 0.52);
 const ERROR: Color = Color::srgb(1.0, 0.5, 0.45);
 
 pub struct MenuPlugin;
@@ -329,7 +329,7 @@ fn receive(
                     welcome: *welcome,
                     started: time.elapsed_secs_f64(),
                 });
-                next.set(Screen::Playing);
+                next.set(Screen::Loading);
             }
             NetEvent::Message(ServerMessage::Rejected { reason }) => {
                 status.text = reason;

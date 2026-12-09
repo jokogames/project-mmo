@@ -48,7 +48,7 @@ impl Plugin for CompasPlugin {
             .add_systems(
                 Update,
                 (
-                    toggle,
+                    toggle.run_if(crate::loading::loaded),
                     fly,
                     aim,
                     act,

@@ -56,7 +56,14 @@ impl Plugin for ShipPlugin {
             )
             .add_systems(
                 Update,
-                (news, measure, take_or_leave, fly, glide, show_hud)
+                (
+                    news,
+                    measure,
+                    take_or_leave.run_if(crate::loading::loaded),
+                    fly,
+                    glide,
+                    show_hud,
+                )
                     .chain()
                     .after(crate::compas::apply_remote)
                     .run_if(in_state(Screen::Playing)),

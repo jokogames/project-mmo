@@ -137,5 +137,11 @@ on the giant station outside, which is only drawn), and players walk on ships. T
 every ship, its voxels and place, and passes them on (`ship.rs`, capture scenarios `ship` and
 `ship-fly`).
 
+Then: a loading screen between EMBARQUER and the deck (`loading.rs`, state `Screen::Loading`).
+Behind it the station is built and its meshes sent (a larger triangle budget meanwhile), the view
+turns once around the player so every pipeline that can be seen is compiled, and it waits until
+the render world has no pipeline left compiling (45 s at most); then it fades out. Controls are
+held until then, and the journal's notice and the captures count from that arrival (`Arrived`).
+
 Next: ships colliding with each other and with the outside; the
 project's name (probably "Big Rip").

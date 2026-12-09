@@ -8,6 +8,7 @@ mod capture;
 mod compas;
 mod hud;
 mod journal;
+mod loading;
 mod menu;
 mod net;
 mod others;
@@ -30,6 +31,8 @@ const DEFAULT_SERVER: &str = "127.0.0.1:7777";
 pub enum Screen {
     #[default]
     Menu,
+    /// Welcomed: the loading screen, drawn before the world is built behind it.
+    Loading,
     Playing,
 }
 
@@ -163,6 +166,7 @@ fn main() {
         .add_plugins((
             sky::SkyPlugin,
             menu::MenuPlugin,
+            loading::LoadingPlugin,
             system::SystemPlugin,
             station::StationPlugin,
             player::PlayerPlugin,

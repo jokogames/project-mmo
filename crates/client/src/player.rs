@@ -55,7 +55,7 @@ impl Plugin for PlayerPlugin {
                 report,
             )
                 .chain()
-                .run_if(in_state(Screen::Playing)),
+                .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
         )
         .add_systems(
             PostUpdate,

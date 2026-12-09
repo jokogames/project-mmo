@@ -56,12 +56,12 @@ impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (scenario, capture).run_if(in_state(Screen::Playing)),
+            (scenario, capture).run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
         );
     }
 }
 
-/// Seconds into the session when the picture is taken.
+/// Seconds after arrival (the loading screen gone) when the picture is taken.
 fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
         Some("board") => 30.0,
@@ -75,10 +75,10 @@ fn capture(
     mut wanted: ResMut<Capture>,
     scenario: Res<CaptureScenario>,
     time: Res<Time>,
-    session: Res<Session>,
+    arrived: Res<crate::loading::Arrived>,
     mut frames: Local<std::collections::VecDeque<f64>>,
 ) {
-    let elapsed = time.elapsed_secs_f64() - session.started;
+    let elapsed = time.elapsed_secs_f64() - arrived.0;
     frames.push_back(elapsed);
     while frames.front().is_some_and(|t| elapsed - t > 2.0) {
         frames.pop_front();
@@ -165,6 +165,7 @@ pub fn little_ship(grid: &crate::voxel::Grid) -> Vec<(IVec3, crate::voxel::Voxel
 #[allow(clippy::too_many_arguments)]
 fn scenario(
     time: Res<Time>,
+    arrived: Res<crate::loading::Arrived>,
     session: Res<Session>,
     mut wanted: ResMut<CaptureScenario>,
     deck: Res<Deck>,
@@ -179,7 +180,7 @@ fn scenario(
     mut started: Local<f64>,
     mut pilot: Pilot,
 ) {
-    let elapsed = time.elapsed_secs_f64() - session.started;
+    let elapsed = time.elapsed_secs_f64() - arrived.0;
     let (Some(mut rig), Some(mut autopilot), Some(mut journal), Ok((mut player, mut transform))) =
         (rig, autopilot, journal, players.single_mut())
     else {
