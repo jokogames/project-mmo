@@ -86,9 +86,11 @@ if [ ! -f "$UNIT" ] || [ "$(cat "$UNIT")" != "$(printf '%s' "$unit_text")" ]; th
     fi
 fi
 
-conf_text="# Project MMO, at /project-mmo/: its page and module served from $WEB_DIR, its server's
-# WebSocket at /project-mmo/ws. Included from the :443 virtual host BEFORE the site's own proxy,
-# whose \`ProxyPass /\` would otherwise take it (deploy/setup.sh).
+conf_text="# Project MMO, at /project-mmo/: its landing page, and the game at /project-mmo/play/, served
+# from $WEB_DIR; its server's WebSocket beside the game, at /project-mmo/play/ws (and at
+# /project-mmo/ws for pages loaded before the game moved to play/). Included from the :443 virtual
+# host BEFORE the site's own proxy, whose \`ProxyPass /\` would otherwise take it (deploy/setup.sh).
+ProxyPass /$NAME/play/ws http://127.0.0.1:$PORT/ws upgrade=websocket
 ProxyPass /$NAME/ws http://127.0.0.1:$PORT/ws upgrade=websocket
 ProxyPass /$NAME !
 Alias /$NAME $WEB_DIR
@@ -99,9 +101,14 @@ Alias /$NAME $WEB_DIR
 	AddType application/wasm .wasm
 </Directory>
 "
+conf_changed=false
 if [ ! -f "$CONF" ] || [ "$(cat "$CONF")" != "$(printf '%s' "$conf_text")" ]; then
     say "writing $CONF"
-    if $DRY; then echo "    would write the Apache configuration"; else printf '%s' "$conf_text" > "$CONF"; fi
+    if $DRY; then echo "    would write the Apache configuration"; else
+        [ -f "$CONF" ] && cp -p "$CONF" "$CONF.before"
+        printf '%s' "$conf_text" > "$CONF"
+        conf_changed=true
+    fi
 fi
 
 # The WebSocket is carried by mod_proxy and mod_proxy_http (upgrade=websocket): a site serving
@@ -128,6 +135,7 @@ if ! grep -qF "$include" "$VHOST"; then
         if test_output=$(apache2ctl configtest 2>&1); then
             systemctl reload apache2
             modules_added=false
+            conf_changed=false
             say "Apache reloaded (the virtual host before is kept as $backup)"
         else
             cp -p "$backup" "$VHOST"
@@ -137,8 +145,18 @@ if ! grep -qF "$include" "$VHOST"; then
         fi
     fi
 fi
-# Modules enabled on a machine whose Include was already there: a reload loads them.
-if $modules_added && ! $DRY; then
-    if apache2ctl configtest >/dev/null 2>&1; then systemctl reload apache2; say "Apache reloaded"; fi
+# Modules enabled, or the configuration rewritten, on a machine whose Include was already there: a
+# reload takes them in. A rewritten configuration Apache refuses is put back as it was.
+if { $modules_added || $conf_changed; } && ! $DRY; then
+    if test_output=$(apache2ctl configtest 2>&1); then
+        systemctl reload apache2
+        say "Apache reloaded"
+    elif $conf_changed; then
+        if [ -f "$CONF.before" ]; then mv -f "$CONF.before" "$CONF"; else rm -f "$CONF"; fi
+        echo "$test_output" >&2
+        echo "error: Apache refused the new $CONF; it is back as it was" >&2
+        exit 1
+    fi
 fi
+rm -f "$CONF.before"
 say "set up"

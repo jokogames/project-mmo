@@ -9,8 +9,9 @@
 #   --setup                                                        run deploy/setup.sh there first
 #                                                                  (idempotent; what GitHub does)
 #
-# The machine is always named on the command line, never written here. The game is served at
-# https://<host>/project-mmo/ (--web-path changes where it is checked).
+# The machine is always named on the command line, never written here. The landing page is served
+# at https://<host>/project-mmo/ and the game at play/ under it (--web-path changes where it is
+# checked).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -69,13 +70,16 @@ fi
 
 say "staging"
 rm -rf "$stage"
-mkdir -p "$stage/web"
+mkdir -p "$stage/web/play"
 cp deploy/install.sh deploy/setup.sh "$stage/"
 cp target/x86_64-unknown-linux-musl/release/mmo-server "$stage/"
-cp -r crates/client/web/. "$stage/web/"
-wasm-bindgen --target web --no-typescript --out-dir "$stage/web" --out-name mmo-client \
+# The landing page at the root, the game in play/.
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+sed "s|__VERSION__|$version|g" deploy/site/index.html > "$stage/web/index.html"
+cp -r crates/client/web/. "$stage/web/play/"
+wasm-bindgen --target web --no-typescript --out-dir "$stage/web/play" --out-name mmo-client \
     target/wasm32-unknown-unknown/web/mmo-client.wasm
-module="$stage/web/mmo-client_bg.wasm"
+module="$stage/web/play/mmo-client_bg.wasm"
 if have wasm-opt; then
     before=$(stat -c %s "$module")
     say "shrinking the module"
@@ -112,12 +116,12 @@ host="${server##*@}"
 url="https://$host$web_path/"
 say "checking $url"
 page=$(curl -s -o /dev/null -w '%{http_code}' "$url")
-module_type=$(curl -sI "${url}mmo-client_bg.wasm" | tr -d '\r' | awk -F': ' 'tolower($1) == "content-type" { print $2 }')
+module_type=$(curl -sI "${url}play/mmo-client_bg.wasm" | tr -d '\r' | awk -F': ' 'tolower($1) == "content-type" { print $2 }')
 # Apache answers 404 when nothing carries this path; the game server answers a plain request
 # (not a WebSocket upgrade) with an error of its own.
-ws=$(curl -s -o /dev/null -w '%{http_code}' "${url}ws")
+ws=$(curl -s -o /dev/null -w '%{http_code}' "${url}play/ws")
 echo "    page $page, module ${module_type:-?}, websocket $ws"
 [[ "$page" == 200 ]] || die "the page did not answer 200"
 [[ "$module_type" == application/wasm* ]] || warn "the module is not served as application/wasm"
-[[ "$ws" != 404 ]] || die "$web_path/ws is not carried to the game server: run deploy/setup.sh on the machine"
+[[ "$ws" != 404 ]] || die "$web_path/play/ws is not carried to the game server: run deploy/setup.sh on the machine"
 printf '\033[32mProject MMO is live at %s\033[0m\n' "$url"
