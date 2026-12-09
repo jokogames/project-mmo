@@ -1,9 +1,11 @@
 name: CI
 
-# Runs only on a version tag (v*): checks the workspace, then builds the galaxy server (Linux,
-# musl) and the browser game (wasm) and puts them online with deploy/deploy.sh, on the machine
-# named by the DEPLOY_USER and DEPLOY_HOST secrets. The first deployment also sets the machine up
-# (deploy/setup.sh, idempotent).
+# Runs only on a version tag (v*):
+# - Build: checks the workspace (format, clippy, tests).
+# - Deploy: builds the galaxy server (Linux, musl) and the browser game (wasm), makes the GitHub
+#   release of the tag with them, marked latest, then puts them online with deploy/deploy.sh, on
+#   the machine named by the DEPLOY_USER and DEPLOY_HOST secrets. The first deployment also sets
+#   the machine up (deploy/setup.sh, idempotent).
 #
 # Secrets: DEPLOY_HOST, DEPLOY_USER, and DEPLOY_SSH_KEY, a private SSH key whose public half is in
 # that user's ~/.ssh/authorized_keys on the machine.
@@ -67,6 +69,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
     concurrency:
       group: deploy
       cancel-in-progress: false
@@ -123,6 +127,16 @@ jobs:
           wasm-bindgen --version
           wasm-opt --version
           ./deploy/deploy.sh --build-only
+
+      # The galaxy server alone, and the whole bundle deploy/deploy.sh installs (server, landing
+      # page, browser game, install scripts), under names that never change.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp target/x86_64-unknown-linux-musl/release/mmo-server mmo-server-linux-x86_64
+          gh release create "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
 
       - name: SSH key
         env:
