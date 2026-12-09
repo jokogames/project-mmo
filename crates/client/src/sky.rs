@@ -8,6 +8,7 @@ use bevy::image::{
     CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
     ImageSamplerDescriptor, ImageType,
 };
+use bevy::light::cluster::ClusterConfig;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
@@ -20,6 +21,10 @@ use crate::Screen;
 /// this is.
 const SKY_RADIUS: f32 = 2.0e14;
 pub const FAR_PLANE: f32 = 1.0e16;
+/// Clusters of the view in the browser. WebGL2 holds at most 16 384 light indices over all of
+/// them; past that the rest go dark, in tiles and changing from frame to frame. Few clusters keep
+/// every station light within it, whatever the view.
+pub const WEB_CLUSTERS: u32 = 256;
 
 pub struct SkyPlugin;
 
@@ -67,7 +72,23 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         Transform::from_xyz(0.0, 0.0, 0.0),
+        clusters(),
     ));
+}
+
+/// How the view is cut for the lights: Bevy's default where lights are held in storage buffers,
+/// [`WEB_CLUSTERS`] in the browser.
+fn clusters() -> ClusterConfig {
+    if cfg!(target_arch = "wasm32") {
+        ClusterConfig::FixedZ {
+            total: WEB_CLUSTERS,
+            z_slices: 8,
+            z_config: default(),
+            dynamic_resizing: true,
+        }
+    } else {
+        ClusterConfig::default()
+    }
 }
 
 /// The sky's material: the map, and how bright it is drawn.

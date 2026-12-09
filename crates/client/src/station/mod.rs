@@ -107,38 +107,59 @@ pub fn spawn_station(
             ),
         ));
 
-        // Lights: in every room, spread over its floor, warmer in the cabin and the promenade.
-        for room in &ROOMS {
-            let (min, max) = room.bounds();
-            let (spacing, color, strength) = match room.style {
-                Style::Cabin => (12.0, Color::srgb(1.0, 0.85, 0.65), 0.6),
-                Style::Corridor => (10.0, Color::srgb(1.0, 0.86, 0.66), 0.8),
-                Style::Promenade => (20.0, Color::srgb(1.0, 0.9, 0.75), 2.5),
-                Style::Hangar => (40.0, Color::srgb(1.0, 0.88, 0.7), 8.0),
-            };
-            let count = ((max - min) / spacing).ceil().max(Vec2::ONE);
-            for i in 0..count.x as i32 {
-                for j in 0..count.y as i32 {
-                    // Off the glass roofs' beams (every 6 m), so no beam glows like a tube.
-                    let p = min
-                        + (max - min) * (Vec2::new(i as f32, j as f32) + 0.5) / count
-                        + Vec2::splat(1.5);
-                    aboard.spawn((
-                        PointLight {
-                            color,
-                            intensity: 180_000.0 * strength,
-                            range: room.ceiling.max(8.0) * 2.5 + spacing,
-                            shadow_maps_enabled: false,
-                            ..default()
-                        },
-                        Transform::from_xyz(p.x, room.ceiling * 0.65, p.y),
-                    ));
-                }
-            }
+        for light in lights() {
+            aboard.spawn((
+                PointLight {
+                    color: light.color,
+                    intensity: light.intensity,
+                    range: light.range,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(light.at),
+            ));
         }
 
         outside::spawn_outside(aboard, &mut queue);
     });
+}
+
+/// A light hung aboard.
+struct Light {
+    at: Vec3,
+    color: Color,
+    intensity: f32,
+    range: f32,
+}
+
+/// The lights: in every room, spread over its floor, warmer in the cabin and the promenade.
+fn lights() -> Vec<Light> {
+    let mut lights = Vec::new();
+    for room in &ROOMS {
+        let (min, max) = room.bounds();
+        let (spacing, color, strength) = match room.style {
+            Style::Cabin => (12.0, Color::srgb(1.0, 0.85, 0.65), 0.6),
+            Style::Corridor => (10.0, Color::srgb(1.0, 0.86, 0.66), 0.8),
+            Style::Promenade => (20.0, Color::srgb(1.0, 0.9, 0.75), 2.5),
+            Style::Hangar => (40.0, Color::srgb(1.0, 0.88, 0.7), 8.0),
+        };
+        let count = ((max - min) / spacing).ceil().max(Vec2::ONE);
+        for i in 0..count.x as i32 {
+            for j in 0..count.y as i32 {
+                // Off the glass roofs' beams (every 6 m), so no beam glows like a tube.
+                let p = min
+                    + (max - min) * (Vec2::new(i as f32, j as f32) + 0.5) / count
+                    + Vec2::splat(1.5);
+                lights.push(Light {
+                    at: Vec3::new(p.x, room.ceiling * 0.65, p.y),
+                    color,
+                    intensity: 180_000.0 * strength,
+                    range: room.ceiling.max(8.0) * 2.5 + spacing,
+                });
+            }
+        }
+    }
+    lights
 }
 
 /// The station's turning: its up (the deck's normal) points away from the Sun, so the deck is
@@ -167,5 +188,11 @@ mod tests {
         let turn = facing_away_from(at);
         let up = turn * Vec3::Y;
         assert!(up.dot(at.normalize().as_vec3()) > 0.999);
+    }
+
+    #[test]
+    fn every_light_fits_the_browsers_clusters() {
+        // Even if every light reached every cluster, WebGL2's index lists would hold them all.
+        assert!(lights().len() * crate::sky::WEB_CLUSTERS as usize <= 16_384);
     }
 }
