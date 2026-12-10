@@ -104,6 +104,7 @@ type Bodies<'w, 's> = Query<
 
 impl Compas {
     /// Out of the holder, at once, there (for the capture scenarios).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn fly_out(&mut self, at: Vec3) {
         self.active = true;
         self.at = at;

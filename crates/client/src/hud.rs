@@ -315,7 +315,7 @@ fn objective_message(
     let t = time.elapsed_secs_f64() - added;
     let alpha = fading(t, OBJECTIVE_HOLD, OBJECTIVE_FADE);
     if text.0.is_empty() && alpha > 0.0 {
-        text.0 = t(
+        text.0 = crate::lang::t(
             "Reach your ship on the spaceport",
             "Rejoignez votre vaisseau sur le spatioport",
         )
@@ -341,7 +341,7 @@ fn journal_notice(
     let t = time.elapsed_secs_f64() - added;
     let alpha = fading(t, NOTICE_HOLD, NOTICE_FADE);
     if text.0.is_empty() {
-        text.0 = t("A quest was added", "Une quête a été ajoutée").to_string();
+        text.0 = crate::lang::t("A quest was added", "Une quête a été ajoutée").to_string();
     }
     color.0 = ACCENT.with_alpha(alpha * 0.85);
     shadow.color = SHADOW.with_alpha(0.9 * alpha);

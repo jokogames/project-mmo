@@ -273,6 +273,7 @@ impl Grid {
     }
 
     /// The paints of a finish, in order.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn paints_of(&self, finish: Finish) -> Vec<Voxel> {
         (1..self.palette.len())
             .filter(|&i| self.palette[i].finish == finish)

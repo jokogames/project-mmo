@@ -80,6 +80,7 @@ pub struct ShipNews(pub Vec<ServerMessage>);
 pub struct Ship {
     pub id: u64,
     pub name: String,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub owner: String,
     pub pilot: Option<String>,
     /// Where its pilot last said it was, when someone else flies it.
@@ -122,6 +123,7 @@ pub struct Helm {
     said: Option<(String, f64)>,
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl Helm {
     /// The controls of a ship asked for (as F does).
     pub fn ask(&mut self, connection: &Connection, ship: u64) {

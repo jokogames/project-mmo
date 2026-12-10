@@ -5,7 +5,6 @@
 //!
 //! The address is a `ws://` or `wss://` URL, or `host:port` (taken as `ws://host:port/ws`).
 
-use crate::lang::t;
 use bevy::prelude::*;
 use mmo_protocol::{ClientMessage, PROTOCOL_VERSION, ServerMessage};
 
@@ -95,8 +94,8 @@ mod native {
         let (mut socket, _) = tungstenite::connect(&url).map_err(|e| {
             format!(
                 "{} {url} ({e}). {}",
-                t("No galaxy answers at", "Aucune galaxie ne répond à"),
-                t("Is the server running?", "Le serveur tourne-t-il ?")
+                crate::lang::t("No galaxy answers at", "Aucune galaxie ne répond à"),
+                crate::lang::t("Is the server running?", "Le serveur tourne-t-il ?")
             )
         })?;
         // wss:// (jokogames.com) goes through rustls; either way the TCP stream underneath waits
@@ -135,7 +134,7 @@ mod native {
                     Err(error) => warn!("unreadable message from the server: {error}"),
                 },
                 Ok(Message::Close(_)) => {
-                    return Err(t(
+                    return Err(crate::lang::t(
                         "The server closed the connection",
                         "Le serveur a fermé la connexion",
                     )
@@ -150,7 +149,7 @@ mod native {
                 Err(e) => {
                     return Err(format!(
                         "{} {e}",
-                        t("Connection lost:", "Connexion perdue :")
+                        crate::lang::t("Connection lost:", "Connexion perdue :")
                     ));
                 }
             }
@@ -158,9 +157,12 @@ mod native {
     }
 
     fn send(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>, text: String) -> Result<(), String> {
-        socket
-            .send(Message::text(text))
-            .map_err(|e| format!("{} {e}", t("Connection lost:", "Connexion perdue :")))
+        socket.send(Message::text(text)).map_err(|e| {
+            format!(
+                "{} {e}",
+                crate::lang::t("Connection lost:", "Connexion perdue :")
+            )
+        })
     }
 }
 
@@ -202,7 +204,7 @@ mod web {
                 Err(_) => {
                     push(NetEvent::Lost(format!(
                         "{} {url}",
-                        t("Bad server address", "Adresse de serveur invalide")
+                        crate::lang::t("Bad server address", "Adresse de serveur invalide")
                     )));
                     return Self;
                 }
@@ -226,7 +228,7 @@ mod web {
             let url_for_close = url.clone();
             let closed = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
                 push(NetEvent::Lost(if event.was_clean() {
-                    t(
+                    crate::lang::t(
                         "The server closed the connection",
                         "Le serveur a fermé la connexion",
                     )
@@ -234,7 +236,7 @@ mod web {
                 } else {
                     format!(
                         "{} {url_for_close}",
-                        t("No galaxy answers at", "Aucune galaxie ne répond à")
+                        crate::lang::t("No galaxy answers at", "Aucune galaxie ne répond à")
                     )
                 }));
             });
