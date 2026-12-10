@@ -14,6 +14,7 @@
 //! Every ship is kept by the server and seen by everyone; one being flown by someone else glides
 //! to where its pilot last said it was.
 
+use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -229,7 +230,14 @@ fn news(
                 if find(ship.id).is_none() {
                     if ship.owner == session.name {
                         helm.said = Some((
-                            format!("{} : son poste de pilotage est posé", ship.name),
+                            format!(
+                                "{} {}",
+                                ship.name,
+                                t(
+                                    ": its helm is in place",
+                                    " : son poste de pilotage est posé"
+                                )
+                            ),
                             now + 4.0,
                         ));
                     }
@@ -271,7 +279,10 @@ fn news(
                 } else if !mine && helm.asked == Some(ship) {
                     helm.asked = None;
                     if let Some(other) = pilot {
-                        helm.said = Some((format!("Aux commandes : {other}"), now + 3.0));
+                        helm.said = Some((
+                            format!("{} {other}", t("At the helm:", "Aux commandes :")),
+                            now + 3.0,
+                        ));
                     }
                 } else if !mine && helm.ship == Some(entity) {
                     // The server took them away (a connection that came back, say).
@@ -369,7 +380,11 @@ fn take_or_leave(
             }
             None => {
                 helm.said = Some((
-                    "Ramenez le vaisseau au-dessus du pont pour en descendre".into(),
+                    t(
+                        "Bring the ship back over the deck to step off",
+                        "Ramenez le vaisseau au-dessus du pont pour en descendre",
+                    )
+                    .into(),
                     now + 3.0,
                 ));
             }
@@ -594,7 +609,10 @@ fn spawn_hud(mut commands: Commands) {
             (HelmText, Text::new(""), style(18.0)),
             (
                 Text::new(
-                    "ZQSD poussée   ·   Espace monter   ·   C descendre   ·   souris cap et tangage   ·   A / E roulis   ·   Maj pleine poussée   ·   F quitter les commandes"
+                    t(
+                        "WASD thrust   ·   Space up   ·   C down   ·   mouse heading and pitch   ·   Q / E roll   ·   Shift full thrust   ·   F leave the helm",
+                        "ZQSD poussée   ·   Espace monter   ·   C descendre   ·   souris cap et tangage   ·   A / E roulis   ·   Maj pleine poussée   ·   F quitter les commandes",
+                    )
                 ),
                 style(12.0),
             ),
@@ -642,10 +660,13 @@ fn show_hud(
     {
         let speed = helm.velocity.length();
         let line = format!(
-            "Aux commandes  ·  {}  ·  {:.0} m/s  ·  à {:.0} m du pont",
+            "{}  ·  {}  ·  {:.0} m/s  ·  {} {:.0} m {}",
+            t("At the helm", "Aux commandes"),
             ship.name,
             speed,
-            at.translation.length()
+            t("", "à"),
+            at.translation.length(),
+            t("from the deck", "du pont")
         );
         if text.0 != line {
             text.0 = line;
@@ -669,9 +690,17 @@ fn show_hud(
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((ship, _)) = near {
             prompt = match &ship.pilot {
-                Some(pilot) => format!("{}  ·  aux commandes : {pilot}", ship.name),
+                Some(pilot) => format!(
+                    "{}  ·  {} {pilot}",
+                    ship.name,
+                    t("at the helm:", "aux commandes :")
+                ),
                 None if helm.asked == Some(ship.id) => format!("{}  ·  …", ship.name),
-                None => format!("F   prendre les commandes  ·  {}", ship.name),
+                None => format!(
+                    "F   {}  ·  {}",
+                    t("take the helm", "prendre les commandes"),
+                    ship.name
+                ),
             };
         }
     }

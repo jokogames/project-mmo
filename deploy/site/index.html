@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Project MMO</title>
-<meta name="description" content="MMO spatial dans notre vrai système solaire : un explorateur quitte une station géante au point de Lagrange L2. Dans le navigateur, sur ordinateur.">
+<meta name="description" content="Space MMO in our real solar system: an explorer leaves a giant station at Lagrange point L2. In the browser or on Windows, Linux and macOS. / MMO spatial dans notre vrai système solaire, dans le navigateur ou sous Windows, Linux et macOS.">
+<script src="/shared/joko.js"></script>
 <meta name="theme-color" content="#04060a">
 <style>
   :root {
@@ -37,6 +38,7 @@
   }
   main { width: 100%; max-width: 44rem; }
   .brand { display: flex; align-items: center; gap: .9rem; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
   .logo {
     width: 3rem; height: 3rem; border-radius: 50%; position: relative; flex: none;
     background: radial-gradient(circle at 35% 35%, #9fe9ff, #1a5f80 60%, #0b1019);
@@ -70,6 +72,7 @@
   h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
   ul { margin: 0; padding-left: 1.25rem; }
   li { margin: .35rem 0; }
+  code { font-family: "Cascadia Code", Consolas, monospace; font-size: .88em; }
   kbd {
     font-family: "Cascadia Code", Consolas, monospace; font-size: .85em;
     background: #121a27; border: 1px solid var(--line); border-radius: .35rem; padding: .05rem .4rem;
@@ -86,26 +89,50 @@
 </head>
 <body>
 <main>
-  <div class="brand">
-    <div class="logo" aria-hidden="true"></div>
-    <h1>Project MMO</h1>
+  <div class="top">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"></div>
+      <h1>Project MMO</h1>
+    </div>
+    <button type="button" data-joko-lang>EN</button>
   </div>
-  <p class="tagline">MMO spatial dans notre vrai système solaire. En 2144, tu es l'un des explorateurs qui quittent Éternelle Rencontre, la station géante et baroque au point de Lagrange L2, pour chercher une issue au Big Rip.</p>
+  <p class="tagline">
+    <span lang="en">A space MMO in our real solar system. In 2144, you are one of the explorers leaving the Eternal Encounter, the giant baroque station at Lagrange point L2, to look for a way out of the Big Rip.</span>
+    <span lang="fr">MMO spatial dans notre vrai système solaire. En 2144, tu es l'un des explorateurs qui quittent Éternelle Rencontre, la station géante et baroque au point de Lagrange L2, pour chercher une issue au Big Rip.</span>
+  </p>
 
   <section class="card play">
     <a class="btn" href="play/">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
-      Jouer dans le navigateur
+      <span lang="en">Play in the browser</span><span lang="fr">Jouer dans le navigateur</span>
     </a>
     <div class="meta">
-      Version <strong>__VERSION__</strong><br>
-      Sur ordinateur, dans un navigateur récent (WebGL2) · rien à installer
+      <span lang="en">On a computer, in a recent browser (WebGL2) · nothing to install</span>
+      <span lang="fr">Sur ordinateur, dans un navigateur récent (WebGL2) · rien à installer</span>
     </div>
   </section>
 
   <section class="card">
-    <h2>Comment jouer</h2>
-    <ul>
+    <h2><span lang="en">Download</span><span lang="fr">Télécharger</span></h2>
+    <div class="meta">Version <strong data-joko-version>__VERSION__</strong> · <span data-joko-date></span></div>
+    <div data-joko-downloads data-repo="project-mmo" data-app="project-mmo" data-server="mmo-server">
+      <a class="btn" href="https://github.com/jokogames/project-mmo/releases/latest">GitHub</a>
+    </div>
+    <p class="meta">
+      <span lang="en">The installer keeps the game up to date. The game server (<code>mmo-server --host 0.0.0.0 --port 7777</code>) hosts your own galaxy: <code>mmo-client --server &lt;address&gt;:7777</code>.</span>
+      <span lang="fr">L'installeur garde le jeu à jour. Le serveur de jeu (<code>mmo-server --host 0.0.0.0 --port 7777</code>) héberge ta propre galaxie : <code>mmo-client --server &lt;adresse&gt;:7777</code>.</span>
+    </p>
+  </section>
+
+  <section class="card">
+    <h2><span lang="en">How to play</span><span lang="fr">Comment jouer</span></h2>
+    <ul lang="en">
+      <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, the mouse to look around. Follow the chevrons to the spaceport.</li>
+      <li><kbd>B</kbd> switches to build mode: you become the Compass and place or remove voxels, kept by the server for everyone.</li>
+      <li><kbd>F</kbd> near a ship's helm takes the controls.</li>
+      <li>Every connected player shares the same galaxy.</li>
+    </ul>
+    <ul lang="fr">
       <li><kbd>Z</kbd> <kbd>Q</kbd> <kbd>S</kbd> <kbd>D</kbd> pour marcher, la souris pour regarder. Suis les chevrons jusqu'au spatioport.</li>
       <li><kbd>B</kbd> passe en mode construction : tu deviens le Compas et poses ou retires des voxels, gardés par le serveur pour tout le monde.</li>
       <li><kbd>F</kbd> près du poste de pilotage d'un vaisseau prend les commandes.</li>
@@ -114,11 +141,11 @@
   </section>
 
   <footer>
-    <a class="joko" href="https://jokogames.com/" aria-label="Joko Games">
+    <a class="joko" href="/" aria-label="Joko Games">
       <span class="joko-name">JOKO</span>
       <span class="joko-sub">games</span>
     </a>
-    <a href="https://github.com/jokogames/project-mmo">Code source sur GitHub</a>
+    <a href="https://github.com/jokogames/project-mmo"><span lang="en">Source code on GitHub</span><span lang="fr">Code source sur GitHub</span></a>
   </footer>
 </main>
 </body>

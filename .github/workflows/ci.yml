@@ -1,48 +1,68 @@
 name: CI
 
-# Runs only on a version tag (v*):
-# - Build: checks the workspace (format, clippy, tests).
-# - Deploy: builds the galaxy server (Linux, musl) and the browser game (wasm), makes the GitHub
-#   release of the tag with them, marked latest, then puts them online with deploy/deploy.sh, on
-#   the machine named by the DEPLOY_USER and DEPLOY_HOST secrets. The first deployment also sets
-#   the machine up (deploy/setup.sh, idempotent).
+# The same jobs in every Joko Games project, so each run reads alike:
+#   Check -> Build Windows / Build Linux / Build macOS / Build web -> Release -> Deploy
 #
-# Secrets: DEPLOY_HOST, DEPLOY_USER, and DEPLOY_SSH_KEY, a private SSH key whose public half is in
-# that user's ~/.ssh/authorized_keys on the machine.
+# - Check: the tag matches Cargo.toml, format, clippy (game, server, browser), tests.
+# - Build <system>: the game (plain executable + Velopack installer that updates itself) and the
+#   match server, named <app>-<system>-<arch>[-setup].<ext> (see jokogames-com/app/shared/joko.js).
+# - Build web: the browser game.
+# - Release (tags only): the GitHub release of the tag, marked latest. A re-run replaces its files.
+#   macOS runners are scarce: without one the release goes out without macOS, with a warning.
+# - Deploy (tags only): the landing page, the browser game and the match server on
+#   https://<DEPLOY_HOST>/mmo/ through deploy/deploy.sh, the machine set up on the way
+#   (deploy/setup.sh, idempotent).
+#
+# A version tag (v*) runs everything. "Run workflow" (workflow_dispatch) builds everything and
+# publishes nothing: a dry run. A push without a tag runs nothing.
+#
+# Secrets: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_USER (optional, root by default). The galaxy's save
+# on the machine is never touched: a deployment keeps every player.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  # The game and the server: their binaries (the release's file names start with them) and what
+  # cargo builds each with.
+  APP: mmo-client
+  FILES: project-mmo
+  SERVER: mmo-server
+  GAME_ARGS: -p mmo-client
+  SERVER_ARGS: -p mmo-server
+  PACK_ID: ProjectMMO
+  PACK_TITLE: Project MMO
+  # Pinned to the velopack crate of Cargo.toml.
+  VPK_VERSION: 1.3.39-g8d2844f
 
 jobs:
-  build:
-    name: Build
+  check:
+    name: Check
     runs-on: ubuntu-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Check the tag matches Cargo.toml
+      - name: Version
+        id: version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* && "v$version" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml."
             exit 1
           fi
 
-      # What Bevy needs to link on Linux: udev for input devices; wayland, xkbcommon and x11 for
-      # winit, which builds both display backends.
       - name: Install Bevy's Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+
+      - name: Add the wasm target
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -52,50 +72,302 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: build-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: build-
+          key: check-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-
 
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Clippy
+      - name: Clippy (game)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (server)
+        if: env.SERVER != ''
+        run: cargo clippy --locked $SERVER_ARGS --all-targets -- -D warnings
+
+      - name: Clippy (browser)
+        run: cargo clippy --locked --target wasm32-unknown-unknown $GAME_ARGS -- -D warnings
 
       - name: Tests
         run: cargo test --locked --workspace
 
-  deploy:
-    name: Deploy
-    needs: build
+  build-windows:
+    name: Build Windows
+    needs: check
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: build-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: build-windows-
+
+      - name: Build the game
+        run: cargo build --locked --release $GAME_ARGS
+
+      - name: Build the server
+        if: env.SERVER != ''
+        run: cargo build --locked --release $SERVER_ARGS
+
+      - name: Set up .NET (for Velopack)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Pack the installer
+        run: |
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          mkdir -p pack dist
+          cp "target/release/$APP.exe" pack/
+          "$USERPROFILE/.dotnet/tools/vpk" pack --packId "$PACK_ID" --packVersion "$VERSION" \
+            --packTitle "$PACK_TITLE" --packAuthors "Joko Games" --channel win-x64 \
+            --packDir pack --mainExe "$APP.exe" --outputDir velopack
+          ls -l velopack
+
+      - name: Name the files
+        run: bash deploy/collect.sh windows x64 velopack dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux
+    needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Bevy's Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+
+      - name: Add the musl target
+        run: rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: build-linux-${{ hashFiles('Cargo.lock') }}
+          restore-keys: build-linux-
+
+      - name: Build the game
+        run: cargo build --locked --release $GAME_ARGS
+
+      # Static (musl): runs on any Linux, the jokogames.com server included.
+      - name: Build the server
+        if: env.SERVER != ''
+        run: |
+          cargo build --locked --release $SERVER_ARGS --target x86_64-unknown-linux-musl
+          cp "target/x86_64-unknown-linux-musl/release/$SERVER" "target/release/$SERVER"
+
+      - name: Set up .NET (for Velopack)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Pack the installer
+        run: |
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          mkdir -p pack dist
+          cp "target/release/$APP" pack/
+          vpk pack --packId "$PACK_ID" --packVersion "$VERSION" \
+            --packTitle "$PACK_TITLE" --packAuthors "Joko Games" --channel linux-x64 \
+            --packDir pack --mainExe "$APP" --outputDir velopack
+          ls -l velopack
+
+      - name: Name the files
+        run: bash deploy/collect.sh linux x64 velopack dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: build-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: build-macos-
+
+      - name: Build the game
+        run: cargo build --locked --release $GAME_ARGS
+
+      - name: Build the server
+        if: env.SERVER != ''
+        run: cargo build --locked --release $SERVER_ARGS
+
+      - name: Set up .NET (for Velopack)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      # Not signed: macOS asks to open it with right-click, Open (the landing page says so).
+      - name: Pack the installer
+        run: |
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          mkdir -p pack dist
+          cp "target/release/$APP" pack/
+          vpk pack --packId "$PACK_ID" --packVersion "$VERSION" \
+            --packTitle "$PACK_TITLE" --packAuthors "Joko Games" --channel osx-arm64 \
+            --packDir pack --mainExe "$APP" --outputDir velopack
+          ls -l velopack
+
+      - name: Name the files
+        run: bash deploy/collect.sh macos arm64 velopack dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  build-web:
+    name: Build web
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Add the wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: build-web-${{ hashFiles('Cargo.lock') }}
+          restore-keys: build-web-
+
+      - name: Build the browser game
+        run: cargo build --locked --profile web --target wasm32-unknown-unknown $GAME_ARGS
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: target/wasm32-unknown-unknown/web/${{ env.APP }}.wasm
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [check, build-windows, build-linux, build-macos, build-web]
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.check.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-web.result == 'success'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    steps:
+      - name: Download the builds
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: "{windows,linux,macos}"
+
+      - name: Gather the files
+        run: |
+          [ -d artifacts/macos ] || echo "::warning::no macOS build this time: the release goes out without it"
+          mkdir -p files
+          for dir in artifacts/*/; do
+            for file in "$dir"*; do
+              name=$(basename "$file")
+              [ ! -e "files/$name" ] || { echo "::error::$name comes from two builds"; exit 1; }
+              cp "$file" "files/$name"
+            done
+          done
+          ls -l files
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run finds the release already there: its files are replaced.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" files/* \
+              --repo "$GITHUB_REPOSITORY" --title "$PACK_TITLE $GITHUB_REF_NAME" --generate-notes --latest
+          fi
+
+  deploy:
+    name: Deploy
+    needs: [release, build-linux, build-web]
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    runs-on: ubuntu-latest
     concurrency:
       group: deploy
       cancel-in-progress: false
     env:
       BINARYEN_VERSION: "129"
-      DEPLOY_SERVER: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+      DEPLOY_SERVER: ${{ secrets.DEPLOY_USER || 'root' }}@${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Check the secrets
-        env:
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-        run: |
-          for name in KEY HOST USER; do
-            if [ -z "$(printenv "$name")" ]; then
-              echo "::error::The DEPLOY_$name secret is missing (Settings, Secrets and variables, Actions)."
-              exit 1
-            fi
-          done
+      - name: Download the Linux build
+        uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: artifacts/linux
 
-      - name: Rust targets
-        run: rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+      - name: Download the browser game
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: target/wasm32-unknown-unknown/web
 
       # The CLI must be the exact version of the crate in Cargo.lock.
       - name: Install wasm-bindgen and wasm-opt
@@ -108,65 +380,23 @@ jobs:
             | tar -xz -C "$HOME/tools"
           echo "$HOME/tools" >> "$GITHUB_PATH"
           echo "$HOME/tools/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+          mkdir -p target/x86_64-unknown-linux-musl/release
+          install -m 755 "artifacts/linux/$SERVER-linux-x64" "target/x86_64-unknown-linux-musl/release/$SERVER"
 
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: deploy-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            deploy-${{ hashFiles('**/Cargo.lock') }}-
-            deploy-
-
-      - name: Build the server and the browser game
-        run: |
-          wasm-bindgen --version
-          wasm-opt --version
-          ./deploy/deploy.sh --build-only
-
-      # The galaxy server alone, and the whole bundle deploy/deploy.sh installs (server, landing
-      # page, browser game, install scripts), under names that never change.
-      - name: Publish the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp target/x86_64-unknown-linux-musl/release/mmo-server mmo-server-linux-x86_64
-          # A re-run of a failed deploy finds the release already there: its files are replaced.
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
-              --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" mmo-server-linux-x86_64 target/project-mmo-deploy.tar.gz \
-              --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
-          fi
-
-      - name: SSH key
+      - name: Set up the SSH key
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$KEY" ]; then
+            echo "::error::DEPLOY_HOST and DEPLOY_SSH_KEY secrets are required."
+            exit 1
+          fi
           install -d -m 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -T 15 "${DEPLOY_SERVER##*@}" >> ~/.ssh/known_hosts
-          # The key's fingerprint is public: compare it with `ssh-keygen -lf /root/.ssh/authorized_keys`
-          # on the machine. A key pasted on one line, or truncated, fails here.
-          ssh-keygen -l -f ~/.ssh/id_ed25519 || {
-            echo "::error::DEPLOY_SSH_KEY is not a readable private key: paste it whole, BEGIN and END lines included, line breaks kept."
-            exit 1
-          }
+          ssh-keyscan -T 15 "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
-      - name: Check the SSH connection
+      - name: Publish the site, the game and the galaxy server
         run: |
-          if ! ssh -o BatchMode=yes -o ConnectTimeout=20 "$DEPLOY_SERVER" true; then
-            ssh -v -o BatchMode=yes -o ConnectTimeout=20 "$DEPLOY_SERVER" true 2>&1 \
-              | grep -iE "Offering|Authentications that can continue|Server accepts|denied|Connection|identity file" || true
-            echo "::error::$DEPLOY_SERVER refused the key of DEPLOY_SSH_KEY: its public half must be in /root/.ssh/authorized_keys there (fingerprint above)."
-            exit 1
-          fi
-
-      - name: Upload, set up, install, check
-        run: ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
+          ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
+          echo "Project MMO ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/mmo/" >> "$GITHUB_STEP_SUMMARY"

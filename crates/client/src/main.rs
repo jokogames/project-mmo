@@ -8,6 +8,7 @@ mod capture;
 mod compas;
 mod hud;
 mod journal;
+mod lang;
 mod loading;
 mod menu;
 mod net;
@@ -19,12 +20,19 @@ mod space;
 mod station;
 mod system;
 mod terrain;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 mod voxel;
 
 use bevy::prelude::*;
 use mmo_protocol::Welcome;
 
-/// Where the game looks for its galaxy unless `--server host:port` says otherwise.
+/// Where the installed game looks for its galaxy unless `--server host:port` (or a ws:// or
+/// wss:// address) says otherwise: the one on jokogames.com.
+#[cfg(not(target_arch = "wasm32"))]
+const DEFAULT_SERVER: &str = "wss://jokogames.com/mmo/play/ws";
+/// A page served from a development machine looks for the local server.
+#[cfg(target_arch = "wasm32")]
 const DEFAULT_SERVER: &str = "127.0.0.1:7777";
 
 #[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,6 +90,8 @@ fn page_server() -> String {
 }
 
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    update::on_launch();
     #[cfg(not(target_arch = "wasm32"))]
     let mut server = DEFAULT_SERVER.to_string();
     #[cfg(target_arch = "wasm32")]
@@ -141,6 +151,9 @@ fn main() {
                 ..default()
             }),
     );
+    // A capture is a test run: it looks for no update.
+    #[cfg(not(target_arch = "wasm32"))]
+    let look_for_updates = capture.is_none();
     // Out of focus winit would slow a capture down to a few frames a second.
     #[cfg(not(target_arch = "wasm32"))]
     if capture.is_some() {
@@ -180,8 +193,12 @@ fn main() {
             others::OthersPlugin,
             ship::ShipPlugin,
         ))
-        .add_systems(OnExit(Screen::Playing), end_session)
-        .run();
+        .add_systems(OnExit(Screen::Playing), end_session);
+    #[cfg(not(target_arch = "wasm32"))]
+    if look_for_updates {
+        update::look_in_background();
+    }
+    app.run();
 }
 
 fn end_session(mut commands: Commands, entities: Query<Entity, With<InGame>>) {

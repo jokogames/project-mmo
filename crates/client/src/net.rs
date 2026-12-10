@@ -5,6 +5,7 @@
 //!
 //! The address is a `ws://` or `wss://` URL, or `host:port` (taken as `ws://host:port/ws`).
 
+use crate::lang::t;
 use bevy::prelude::*;
 use mmo_protocol::{ClientMessage, PROTOCOL_VERSION, ServerMessage};
 
@@ -91,14 +92,21 @@ mod native {
         events: &Sender<NetEvent>,
     ) -> Result<(), String> {
         let url = url_of(address);
-        if url.starts_with("wss://") {
-            return Err(format!(
-                "{url}: the native game speaks plain ws:// only for now (the browser does wss://)"
-            ));
-        }
-        let (mut socket, _) = tungstenite::connect(&url)
-            .map_err(|e| format!("no galaxy answers at {url} ({e}). Is the server running?"))?;
-        if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        let (mut socket, _) = tungstenite::connect(&url).map_err(|e| {
+            format!(
+                "{} {url} ({e}). {}",
+                t("No galaxy answers at", "Aucune galaxie ne répond à"),
+                t("Is the server running?", "Le serveur tourne-t-il ?")
+            )
+        })?;
+        // wss:// (jokogames.com) goes through rustls; either way the TCP stream underneath waits
+        // only a moment for each read.
+        let tcp = match socket.get_ref() {
+            MaybeTlsStream::Plain(stream) => Some(stream),
+            MaybeTlsStream::Rustls(tls) => Some(&tls.sock),
+            _ => None,
+        };
+        if let Some(stream) = tcp {
             stream.set_nodelay(true).ok();
             stream
                 .set_read_timeout(Some(Duration::from_millis(20)))
@@ -126,14 +134,25 @@ mod native {
                     }
                     Err(error) => warn!("unreadable message from the server: {error}"),
                 },
-                Ok(Message::Close(_)) => return Err("the server closed the connection".into()),
+                Ok(Message::Close(_)) => {
+                    return Err(t(
+                        "The server closed the connection",
+                        "Le serveur a fermé la connexion",
+                    )
+                    .into());
+                }
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e))
                     if matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) => {}
-                Err(e) => return Err(format!("connection lost: {e}")),
+                Err(e) => {
+                    return Err(format!(
+                        "{} {e}",
+                        t("Connection lost:", "Connexion perdue :")
+                    ));
+                }
             }
         }
     }
@@ -141,7 +160,7 @@ mod native {
     fn send(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>, text: String) -> Result<(), String> {
         socket
             .send(Message::text(text))
-            .map_err(|e| format!("connection lost: {e}"))
+            .map_err(|e| format!("{} {e}", t("Connection lost:", "Connexion perdue :")))
     }
 }
 
@@ -181,7 +200,10 @@ mod web {
             let socket = match WebSocket::new(&url) {
                 Ok(socket) => socket,
                 Err(_) => {
-                    push(NetEvent::Lost(format!("bad server address {url}")));
+                    push(NetEvent::Lost(format!(
+                        "{} {url}",
+                        t("Bad server address", "Adresse de serveur invalide")
+                    )));
                     return Self;
                 }
             };
@@ -204,9 +226,16 @@ mod web {
             let url_for_close = url.clone();
             let closed = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
                 push(NetEvent::Lost(if event.was_clean() {
-                    "the server closed the connection".into()
+                    t(
+                        "The server closed the connection",
+                        "Le serveur a fermé la connexion",
+                    )
+                    .into()
                 } else {
-                    format!("no galaxy answers at {url_for_close}")
+                    format!(
+                        "{} {url_for_close}",
+                        t("No galaxy answers at", "Aucune galaxie ne répond à")
+                    )
                 }));
             });
             socket.set_onopen(Some(opened.as_ref().unchecked_ref()));

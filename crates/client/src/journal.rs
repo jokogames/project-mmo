@@ -2,6 +2,7 @@
 //! spaceport; it is done when they stand at the foot of its ramp. Done quests are told to the
 //! server, which remembers them.
 
+use crate::lang::t;
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 
@@ -52,9 +53,13 @@ fn open_journal(mut commands: Commands, session: Res<Session>, time: Res<Time>) 
     commands.insert_resource(Journal {
         quests: vec![Quest {
             id: REACH_SHIP,
-            title: "Rejoindre votre vaisseau",
-            description: "Votre vaisseau vous attend sur le spatioport de l'Éternelle Rencontre. Suivez les \
-                          chevrons lumineux au sol, ou le repère à l'écran.",
+            title: t("Reach your ship", "Rejoindre votre vaisseau"),
+            description: t(
+                "Your ship is waiting for you on the spaceport of the Eternal Encounter. Follow the \
+                 glowing chevrons on the ground, or the marker on the screen.",
+                "Votre vaisseau vous attend sur le spatioport de l'Éternelle Rencontre. Suivez les \
+                 chevrons lumineux au sol, ou le repère à l'écran.",
+            ),
             target: Some(BOARDING),
             done,
         }],

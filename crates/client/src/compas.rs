@@ -8,6 +8,7 @@
 //! nearest, the station or a ship, and changes that. N starts a new ship: its piloting post,
 //! where the place box is, turned the way the Compas looks ([`crate::ship`]).
 
+use crate::lang::t;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -564,7 +565,7 @@ fn spawn_hud(mut commands: Commands) {
                     ..default()
                 },
                 children![
-                    text("Mode construction  ·  le Compas", 18.0),
+                    text(t("Build mode  ·  the Compass", "Mode construction  ·  le Compas"), 18.0),
                     (
                         Swatch,
                         Node {
@@ -579,15 +580,24 @@ fn spawn_hud(mut commands: Commands) {
                 ],
             ),
             text(
-                "clic gauche retirer   ·   clic droit poser   ·   molette matière   ·   clic milieu prendre la matière visée   ·   Retour arrière annuler",
+                t(
+                    "left click remove   ·   right click place   ·   wheel material   ·   middle click pick the aimed material   ·   Backspace undo",
+                    "clic gauche retirer   ·   clic droit poser   ·   molette matière   ·   clic milieu prendre la matière visée   ·   Retour arrière annuler",
+                ),
                 12.0,
             ),
             text(
-                "ZQSD voler   ·   Espace monter   ·   Ctrl ou C descendre   ·   Maj vite   ·   B ranger le Compas",
+                t(
+                    "WASD fly   ·   Space up   ·   Ctrl or C down   ·   Shift fast   ·   B put the Compass away",
+                    "ZQSD voler   ·   Espace monter   ·   Ctrl ou C descendre   ·   Maj vite   ·   B ranger le Compas",
+                ),
                 12.0,
             ),
             text(
-                "N   nouveau vaisseau : son poste de pilotage, là où vise le Compas   ·   à pied, F près du poste pour le piloter",
+                t(
+                    "N   new ship: its helm, where the Compass aims   ·   on foot, F near the helm to fly it",
+                    "N   nouveau vaisseau : son poste de pilotage, là où vise le Compas   ·   à pied, F près du poste pour le piloter",
+                ),
                 12.0,
             ),
         ],

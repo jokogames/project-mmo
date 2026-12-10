@@ -2,6 +2,7 @@
 //! a marker on where the quest leads, the journal (its button, its discreet notice when a quest is
 //! added, its panel), and the controls.
 
+use crate::lang::t;
 use bevy::prelude::*;
 
 use crate::journal::Journal;
@@ -108,15 +109,22 @@ fn frame_rate(
     *slowest = slowest.max(dt);
     if *elapsed >= 0.5 {
         text.0 = format!(
-            "{:.0} images/s  ·  la plus lente {:.0} ms",
+            "{:.0} {}  ·  {} {:.0} ms",
             *frames as f32 / *elapsed,
+            t("frames/s", "images/s"),
+            t("slowest", "la plus lente"),
             *slowest * 1000.0
         );
         *window = (0.0, 0, 0.0);
     }
 }
 
-const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   F piloter (près d’un poste)   ·   J journal   ·   F3 images/s";
+fn keys_hint() -> &'static str {
+    t(
+        "WASD (ZQSD) move   ·   Shift run   ·   Space jump   ·   click: the mouse turns the view, Esc gives it back   ·   wheel distance   ·   B build   ·   F fly (near a helm)   ·   J journal   ·   F3 frames/s",
+        "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   B construire   ·   F piloter (près d’un poste)   ·   J journal   ·   F3 images/s",
+    )
+}
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
@@ -145,14 +153,20 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
         children![
             text(session.name.clone(), 20.0, ACCENT),
             text(
-                "Éternelle Rencontre  ·  point de Lagrange L2 Soleil–Terre",
+                t(
+                    "Eternal Encounter  ·  Sun–Earth Lagrange point L2",
+                    "Éternelle Rencontre  ·  point de Lagrange L2 Soleil–Terre",
+                ),
                 14.0,
                 TEXT
             ),
             text(
                 match session.welcome.players {
-                    1 => "Vous êtes le premier à bord".to_string(),
-                    n => format!("{n} personnes sont passées à bord"),
+                    1 => t("You are the first on board", "Vous êtes le premier à bord").to_string(),
+                    n => format!(
+                        "{n} {}",
+                        t("people have come on board", "personnes sont passées à bord")
+                    ),
                 },
                 12.0,
                 FAINT
@@ -246,7 +260,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
         Visibility::Hidden,
         GlobalZIndex(4),
         children![
-            text("JOURNAL", 13.0, FAINT),
+            text(t("JOURNAL", "JOURNAL"), 13.0, FAINT),
             (JournalText, text("", 14.0, TEXT)),
         ],
     ));
@@ -262,7 +276,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             max_width: Val::Percent(62.0),
             ..default()
         },
-        children![text(KEYS_HINT, 12.0, FAINT)],
+        children![text(keys_hint(), 12.0, FAINT)],
     ));
 
     // The quest's marker, placed on screen each frame.
@@ -301,7 +315,11 @@ fn objective_message(
     let t = time.elapsed_secs_f64() - added;
     let alpha = fading(t, OBJECTIVE_HOLD, OBJECTIVE_FADE);
     if text.0.is_empty() && alpha > 0.0 {
-        text.0 = "Rejoignez votre vaisseau sur le spatioport".to_string();
+        text.0 = t(
+            "Reach your ship on the spaceport",
+            "Rejoignez votre vaisseau sur le spatioport",
+        )
+        .to_string();
     }
     color.0 = TEXT.with_alpha(alpha);
     shadow.color = SHADOW.with_alpha(0.9 * alpha);
@@ -323,7 +341,7 @@ fn journal_notice(
     let t = time.elapsed_secs_f64() - added;
     let alpha = fading(t, NOTICE_HOLD, NOTICE_FADE);
     if text.0.is_empty() {
-        text.0 = "Une quête a été ajoutée".to_string();
+        text.0 = t("A quest was added", "Une quête a été ajoutée").to_string();
     }
     color.0 = ACCENT.with_alpha(alpha * 0.85);
     shadow.color = SHADOW.with_alpha(0.9 * alpha);
@@ -399,7 +417,7 @@ fn quest_done_message(
         return;
     };
     let alpha = fading(time.elapsed_secs_f64() - at, 3.0, 1.5);
-    let wanted = format!("Quête accomplie : {title}");
+    let wanted = format!("{} {title}", t("Quest done:", "Quête accomplie :"));
     if text.0 != wanted {
         text.0 = wanted;
     }
@@ -465,7 +483,7 @@ fn waypoint(
     node.top = Val::Px(at.y - 14.0);
     node.width = Val::Px(240.0);
     let distance = player.translation.distance(target);
-    let wanted = format!("Votre vaisseau  {distance:.0} m");
+    let wanted = format!("{}  {distance:.0} m", t("Your ship", "Votre vaisseau"));
     if label.0 != wanted {
         label.0 = wanted;
     }

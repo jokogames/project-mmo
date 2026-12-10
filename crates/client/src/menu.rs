@@ -1,5 +1,6 @@
 //! The first screen: the player's name, filled in at random, and a button to come aboard.
 
+use crate::lang::t;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::text::EditableText;
@@ -151,7 +152,10 @@ fn spawn_menu(
             ));
             root.spawn((
                 label(
-                    "2144. Éternelle Rencontre, point de Lagrange L2 Soleil–Terre.",
+                    t(
+                        "2144. Eternal Encounter, Sun–Earth Lagrange point L2.",
+                        "2144. Éternelle Rencontre, point de Lagrange L2 Soleil–Terre.",
+                    ),
                     17.0,
                     FAINT,
                 ),
@@ -161,7 +165,7 @@ fn spawn_menu(
                 height: Val::Px(30.0),
                 ..default()
             });
-            root.spawn(label("NOM", 13.0, FAINT));
+            root.spawn(label(t("NAME", "NOM"), 13.0, FAINT));
             root.spawn(Node {
                 column_gap: Val::Px(10.0),
                 row_gap: Val::Px(10.0),
@@ -195,9 +199,9 @@ fn spawn_menu(
                         BackgroundColor(Color::srgba(0.07, 0.025, 0.035, 0.85)),
                     ))
                     .id();
-                row.spawn(button(DiceButton, "Au hasard", false));
+                row.spawn(button(DiceButton, t("Random", "Au hasard"), false));
             });
-            root.spawn(button(ConnectButton, "EMBARQUER", true));
+            root.spawn(button(ConnectButton, t("BOARD", "EMBARQUER"), true));
             root.spawn((
                 StatusText,
                 label(
@@ -207,7 +211,11 @@ fn spawn_menu(
                 ),
             ));
             root.spawn((
-                label(&format!("serveur : {}", server.0), 13.0, FAINT),
+                label(
+                    &format!("{} {}", t("server:", "serveur :"), server.0),
+                    13.0,
+                    FAINT,
+                ),
                 TextLayout::justify(Justify::Center),
             ));
         });
@@ -235,11 +243,15 @@ fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddr
     }
     let name = name.trim().to_string();
     if !is_valid_name(&name) {
-        status.text = "Un nom fait de 3 à 24 lettres, chiffres, - ou _".into();
+        status.text = t(
+            "A name of 3 to 24 letters, digits, - or _",
+            "Un nom fait de 3 à 24 lettres, chiffres, - ou _",
+        )
+        .into();
         status.error = true;
         return;
     }
-    status.text = format!("Embarquement de {name}...");
+    status.text = format!("{} {name}...", t("Boarding", "Embarquement de"));
     status.error = false;
     status.connecting = true;
     commands.insert_resource(LastName(name.clone()));

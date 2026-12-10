@@ -10,14 +10,14 @@
 #                                                                  (idempotent; what GitHub does)
 #
 # The machine is always named on the command line, never written here. The landing page is served
-# at https://<host>/project-mmo/ and the game at play/ under it (--web-path changes where it is
+# at https://<host>/mmo/ and the game at play/ under it; /project-mmo/ redirects there (--web-path changes where it is
 # checked).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 server=
 key="$HOME/.ssh/id_ed25519"
-web_path=/project-mmo
+web_path=/mmo
 skip_build=false
 build_only=false
 setup=false
@@ -124,4 +124,7 @@ echo "    page $page, module ${module_type:-?}, websocket $ws"
 [[ "$page" == 200 ]] || die "the page did not answer 200"
 [[ "$module_type" == application/wasm* ]] || warn "the module is not served as application/wasm"
 [[ "$ws" != 404 ]] || die "$web_path/play/ws is not carried to the game server: run deploy/setup.sh on the machine"
+old=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$host/project-mmo/play/")
+echo "    old address: $old"
+[[ "$old" == "301 $url"play/ ]] || die "/project-mmo/play/ does not redirect to $web_path/play/"
 printf '\033[32mProject MMO is live at %s\033[0m\n' "$url"

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,13 +26,15 @@
       animation: turn 0.9s linear infinite;
     }
     @keyframes turn { to { transform: rotate(360deg); } }
+    #loading b, #loading i { font: inherit; }
   </style>
+  <script src="/shared/joko.js"></script>
 </head>
 <body>
   <div id="loading">
     <div class="ring"></div>
-    ÉTERNELLE RENCONTRE
-    <span>Chargement. La première visite prend un moment : le jeu prépare ses graphismes.</span>
+    <b lang="en">ETERNAL ENCOUNTER</b><b lang="fr">ÉTERNELLE RENCONTRE</b>
+    <span><i lang="en">Loading. The first visit takes a moment: the game prepares its graphics.</i><i lang="fr">Chargement. La première visite prend un moment : le jeu prépare ses graphismes.</i></span>
   </div>
   <script type="module">
     import init from "./mmo-client.js";
@@ -44,7 +46,9 @@
       const loading = document.getElementById("loading");
       loading.classList.add("phone");
       loading.querySelector("span").textContent =
-        "Le jeu se joue sur ordinateur, au clavier et à la souris. Revenez depuis un ordinateur.";
+        window.Joko && Joko.lang === "en"
+          ? "The game is played on a computer, with a keyboard and a mouse. Come back from a computer."
+          : "Le jeu se joue sur ordinateur, au clavier et à la souris. Revenez depuis un ordinateur.";
     }
 
     // The loading screen goes once the game has drawn a second of frames in a row.

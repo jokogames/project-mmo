@@ -4,6 +4,7 @@
 //! shaders compiled (Bevy compiles a pipeline the first time something needing it is drawn), and
 //! the screen waits until no pipeline is left compiling. It then fades out and the player moves.
 
+use crate::lang::t;
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{ExtractSchedule, MainWorld, RenderApp};
@@ -132,7 +133,14 @@ fn start(mut commands: Commands, time: Res<Time>, mut budget: ResMut<MeshBudget>
         ))
         .with_children(|root| {
             root.spawn(label("PROJECT MMO", 54.0, TEXT));
-            root.spawn(label("Arrimage à l'Éternelle Rencontre", 17.0, FAINT));
+            root.spawn(label(
+                t(
+                    "Docking at the Eternal Encounter",
+                    "Arrimage à l'Éternelle Rencontre",
+                ),
+                17.0,
+                FAINT,
+            ));
             root.spawn(Node {
                 height: Val::Px(30.0),
                 ..default()
@@ -301,9 +309,9 @@ fn show(
         bar.width = Val::Percent(100.0 * fill);
     }
     let step = match loading.phase {
-        Phase::Build => "Construction de la station",
-        Phase::Sweep { .. } => "Préparation des shaders",
-        Phase::Settle { .. } => "Derniers préparatifs",
+        Phase::Build => t("Building the station", "Construction de la station"),
+        Phase::Sweep { .. } => t("Preparing the shaders", "Préparation des shaders"),
+        Phase::Settle { .. } => t("Final preparations", "Derniers préparatifs"),
     };
     for mut text in &mut steps {
         if text.0 != step {
